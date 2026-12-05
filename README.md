@@ -44,14 +44,14 @@ Kubo was the first [IPFS](https://docs.ipfs.tech/concepts/what-is-ipfs/) impleme
 After [installing Kubo](#install), verify it works:
 
 ```console
-$ ipfs init
+$ ipfs init --profile=unixfs-v1-2025
 generating ED25519 keypair...done
 peer identity: 12D3KooWGcSLQdLDBi2BvoP8WnpdHvhWPbxpGcqkf93rL2XMZK7R
 
 $ ipfs daemon &
 Daemon is ready
 
-$ echo "hello IPFS" | ipfs add -q --cid-version 1
+$ echo "hello IPFS" | ipfs add -q
 bafkreicouv3sksjuzxb3rbb6rziy6duakk2aikegsmtqtz5rsuppjorxsa
 
 $ ipfs cat bafkreicouv3sksjuzxb3rbb6rziy6duakk2aikegsmtqtz5rsuppjorxsa
@@ -77,6 +77,8 @@ Kubo runs on most Linux, macOS, and Windows systems. For optimal performance, we
 
 > [!CAUTION]
 > Systems with less than the recommended memory may experience instability, frequent OOM errors or restarts, and missing data announcement (reprovider window), which can make data fully or partially inaccessible to other peers. Running Kubo on underprovisioned hardware is at your own risk.
+
+For running Kubo on constrained hardware such as a Raspberry Pi, see [Kubo on low-memory devices](docs/production/low-memory.md).
 
 ### Official Prebuilt Binaries
 
@@ -211,12 +213,12 @@ This repository follows the IPFS [Code of Conduct](https://github.com/ipfs/commu
 
 ## Maintainer Info
 
-<a href="https://ipshipyard.com/"><img align="right" src="https://github.com/user-attachments/assets/39ed3504-bb71-47f6-9bf8-cb9a1698f272" /></a>
-
-> [!NOTE]
-> Kubo is maintained by the [Shipyard](https://ipshipyard.com/) team.
+> [!IMPORTANT]
+> There is no dedicated maintainer at the moment.
 >
-> [Release Process](https://ipshipyard.notion.site/Kubo-Release-Process-6dba4f5755c9458ab5685eeb28173778)
+> After Protocol Labs nucleation, the [Shipyard](https://ipshipyard.com/) team maintained this project in 2024, 2025 and 2026. Shipyard's IPFS maintenance work [ended on September 30, 2026](https://ipshipyard.com/blog/2026-the-end-of-ipfs-at-shipyard/).
+>
+> Bring support and transition questions to the [community forum](https://discuss.ipfs.tech/).
 
 ## License
 
