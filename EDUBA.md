@@ -39,12 +39,27 @@ From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was
 
 ## How the UI maps to the node
 
+"This node" lists the files and folders that are registered on this node.
+The name of this node follows the heading. A click on it copies the peer ID of this node, and the pencil next to it sets `Eduba.Alias`.
 A folder is added with its structure and counts as one entry.
 A browser leaves out empty folders and follows symbolic links, so a folder that has either gets another CID in the UI than with `ipfs add -r`.
 Files added in the UI are not pinned the regular way. They are registered with `ipfs pin ondemand add`, and the checker decides if this node keeps them.
 
-The first icon is this device, the others are copies on other nodes, up to `OnDemandPinning.ReplicationTargetMax`.
+"Copy link" gives a link through the public gateway in [`Eduba.ShareGateway`](docs/config.md#edubasharegateway), which opens in any browser. Without a gateway it is an `ipfs://` link.
+A link carries no file name, so the UI asks for one when a file is added by its link.
+
+Next to the name of a file is the name of the node it came from, which for a file that was added here is this node. A click on it copies the peer ID of that node.
+The first icon is this device, the others are copies on other nodes. As many are drawn as `OnDemandPinning.ReplicationTargetMin` asks for, and a plus stands for more.
+The node stops counting once a file has enough copies. While the UI is open it asks the node if such a file has one more, each file at most once an hour, with `ipfs pin ondemand ls --live --num-providers`.
 An outlined icon is a copy that is still needed: fewer than `OnDemandPinning.ReplicationTargetMin` other nodes provide the file.
+A dim outline is a copy the node does not know about: it has not asked the network yet, or got no answer.
+
+"Other nodes" lists the visible nodes that were found, and the nodes that were added by their peer ID, `ipfs eduba peer add`.
+An added node stays listed, also while it cannot be reached, until its cross forgets it.
+A file of another node that is added from there is registered like any other, with `--from` set to that node.
+The two rings on a node start a collaboration, `ipfs eduba collab add`. Its cross then ends the collaboration first.
+The two pages on one of its files add that file alone. Files taken from another node are shown in gold.
+Removing a file that a collaborator lists blocks it, `ipfs eduba block add`.
 
 ## Visible nodes
 
@@ -57,7 +72,7 @@ Switching it off is one command and needs no restart:
 $ ipfs config --json Eduba.Visible false
 ```
 
-The node then replaces its list with an empty one. What others read before stays with them.
+The node then replaces its list with an empty one, and the UI shows "invisible" at the top. What others read before stays with them.
 
 A repository that was set up for Eduba before nodes became visible stays invisible until the profile is applied again or the option is set to `true`.
 

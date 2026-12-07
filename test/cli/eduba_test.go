@@ -32,7 +32,9 @@ func TestEduba(t *testing.T) {
 		res := node.APIClient().Get("/eduba/")
 		assert.Equal(t, http.StatusOK, res.StatusCode)
 		assert.Contains(t, res.Body, "<title>Eduba</title>")
-		assert.Equal(t, http.StatusOK, node.APIClient().Get("/eduba/app.js").StatusCode)
+		for _, script := range []string{"app.js", "api.js", "dom.js", "links.js"} {
+			assert.Equal(t, http.StatusOK, node.APIClient().Get("/eduba/"+script).StatusCode, script)
+		}
 	})
 
 	// The CID is a test vector of IPIP-0499 for unixfs-v1-2025.

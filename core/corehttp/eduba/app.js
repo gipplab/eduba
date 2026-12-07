@@ -1,67 +1,52 @@
-const $ = (id) => document.getElementById(id)
+import { api, stream, upload } from './api.js'
+import { $, el, icon, action, copyOnClick, ask, askName } from './dom.js'
+import { parseLink, shareLink } from './links.js'
 
 const LIVE_TTL = 2 * 60 * 1000
-const MOST_SHOWN = 12 // other copies drawn per file
+const MORE_TTL = 60 * 60 * 1000
+const MORE_AT_ONCE = 8 // lookups the node runs side by side
 const live = new Map() // Cid -> other copies found by "Check now", kept for LIVE_TTL
+const more = new Map() // Cid -> other copies of a file that has just enough, counted for this page
+const asked = new Map() // Cid -> when this page last asked for that count
 const folders = new Map() // Cid -> true for a folder, once the node has looked
 const opened = new Set() // paths of the folders that are expanded
 const listings = new Map() // path -> entries, or the error from reading them
+const nodes = new Map() // peer ID -> what that node publishes: its Name and Files
+let peers = new Set() // peer IDs of the nodes that were added and not forgotten
+let collaborators = new Set() // peer IDs of the nodes this one collaborates with
+let blocked = new Set() // Cids that collaborations leave out
+let self = '' // peer ID of this node
+let alias = '' // the name this node gives itself
 let target = 5 // other copies a file should have, until the config is read
 let gateway = ''
+let shareGateway = '' // host of the public gateway for copied links
 let files = []
 
-async function api (cmd, params = {}) {
-  const res = await fetch(`/api/v0/${cmd}?${new URLSearchParams(params)}`, { method: 'POST' })
-  const text = await res.text()
-  if (!res.ok) throw new Error(message(text) || res.statusText)
-  return parse(text)
+// IDs start alike, their last characters tell them apart.
+function tail (id) {
+  return id.slice(-6)
 }
 
-// Responses are one JSON value or one per line.
-function parse (text) {
-  try {
-    return [JSON.parse(text)]
-  } catch {
-    return text.split('\n').filter(Boolean).map((line) => JSON.parse(line))
-  }
+function title (file) {
+  return file.Name || `File ${tail(file.Cid)}`
 }
 
-function message (text) {
-  try {
-    return JSON.parse(text).Message
-  } catch {
-    return text
-  }
-}
-
-// Sends files with their paths, so the node rebuilds the folders.
-// fetch has no upload progress.
-function upload (parts, onProgress) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest()
-    xhr.open('POST', '/api/v0/add?pin=false&fast-provide-root=false&progress=false')
-    xhr.upload.onprogress = (e) => onProgress(e.loaded / e.total)
-    xhr.onerror = () => reject(new Error('could not reach this device'))
-    xhr.onload = () => {
-      if (xhr.status !== 200) return reject(new Error(message(xhr.responseText) || xhr.statusText))
-      resolve(parse(xhr.responseText))
-    }
-    const form = new FormData()
-    // the node expects the files of a folder next to each other
-    parts.sort((a, b) => (a.path < b.path ? -1 : 1))
-    for (const part of parts) form.append('file', part.file, encodeURIComponent(part.path))
-    xhr.send(form)
-  })
+// The other copies the node counted at its last check, if that check got an answer.
+function counted (file) {
+  // these results leave LastProviderCount untouched
+  const stale = !file.LastResult || ['error', 'lookup-unknown', 'user-pin'].includes(file.LastResult)
+  return stale ? undefined : file.LastProviderCount
 }
 
 function describe (file) {
   const always = file.LastResult === 'user-pin'
   const here = file.HasOnDemandPin || always
-  // these results leave LastProviderCount untouched
-  const stale = !file.LastResult || ['error', 'lookup-unknown', 'user-pin'].includes(file.LastResult)
-  const others = live.get(file.Cid) ?? (stale ? undefined : file.LastProviderCount)
+  // the node stops counting at the target, the page may know of one more
+  const stored = counted(file)
+  const known = stored >= target ? Math.max(stored, more.get(file.Cid) ?? 0) : stored
+  const others = live.get(file.Cid) ?? known
 
-  // the note says only what the icons cannot show
+  // the note says what the icons cannot show, and is their tooltip
   let note = ''
   if (always) note = 'always kept here'
   else if (others === undefined) note = file.FailureCount > 0 ? 'no answer yet' : 'checking'
@@ -71,7 +56,7 @@ function describe (file) {
   // the node lets go of its copy on that day, if the others still hold theirs
   const leaving = here && !always && file.UnpinAt ? day(file.UnpinAt) : ''
 
-  return { name: file.Name || `File ${file.Cid.slice(-6)}`, here, leaving, others, note }
+  return { name: title(file), here, leaving, others, note }
 }
 
 function day (iso) {
@@ -88,41 +73,6 @@ function size (n) {
   return `${n < 10 && i > 0 ? n.toFixed(1) : Math.round(n)} ${units[i]}`
 }
 
-function el (tag, className, text) {
-  const node = document.createElement(tag)
-  if (className) node.className = className
-  if (text !== undefined) node.textContent = text
-  return node
-}
-
-const ICONS = {
-  file: 'M4 2.5h5l3 3v8h-8zM9 2.5v3h3',
-  folder: 'M2.5 4h4l1.5 1.5h5.5v7h-11z',
-  open: 'M6.5 3.5h-3v9h9v-3M9.5 2.5h4v4M13.5 2.5l-6 6',
-  link: 'M6.5 9.5l3-3M7.5 4.5l1-1a2.5 2.5 0 0 1 3.5 3.5l-1 1M8.5 11.5l-1 1a2.5 2.5 0 0 1-3.5-3.5l1-1',
-  remove: 'M4 4l8 8M12 4l-8 8',
-  done: 'M3 8.5l3.5 3.5 6.5-7',
-  refresh: 'M14.7 3.3v3.6h-3.6M13.2 9.9a5.4 5.4 0 1 1-1.27-5.62l2.77 2.62'
-}
-
-function icon (name) {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  const path = document.createElementNS(svg.namespaceURI, 'path')
-  svg.setAttribute('viewBox', '0 0 16 16')
-  path.setAttribute('d', ICONS[name])
-  svg.append(path)
-  return svg
-}
-
-function action (tag, name, label) {
-  const node = el(tag)
-  if (tag === 'button') node.type = 'button'
-  node.title = label
-  node.ariaLabel = label
-  node.append(icon(name))
-  return node
-}
-
 function openLink (path, name) {
   const open = action('a', 'open', 'Open')
   const encoded = path.split('/').map(encodeURIComponent).join('/')
@@ -135,37 +85,60 @@ function openLink (path, name) {
 function copies (view) {
   const row = el('span', 'copies')
   row.role = 'img'
-  if (view.others === undefined) row.ariaLabel = 'not counted yet'
-  else row.ariaLabel = `${view.others} other ${view.others === 1 ? 'copy' : 'copies'}, ${view.here ? 'one' : 'none'} on this device`
+  // as many other copies are drawn as a file should have, a plus stands for more
+  const others = Math.min(view.others ?? 0, target)
+  const surplus = view.others > target
+  if (view.others === undefined) row.ariaLabel = 'other copies unknown'
+  else row.ariaLabel = `${surplus ? 'more than ' : ''}${others} other ${others === 1 ? 'copy' : 'copies'}, ${view.here ? 'one' : 'none'} on this device`
 
   if (view.leaving) {
     row.ariaLabel += `, released on ${view.leaving}`
     row.title = `This device releases its copy on ${view.leaving}`
   }
+  if (view.note) {
+    row.ariaLabel += `, ${view.note}`
+    row.title ||= view.note
+  }
 
   // the first place belongs to this device and stays empty without a copy here
   row.append(el('i', `copy here${view.here ? ' on' : ''}${view.leaving ? ' leaving' : ''}`))
-  const others = Math.min(view.others ?? 0, MOST_SHOWN)
   for (let i = 0; i < others; i++) row.append(el('i', 'copy on'))
-  if (view.others !== undefined) {
-    for (let i = others; i < target; i++) row.append(el('i', 'copy need'))
-  }
+  if (surplus) row.append(el('span', 'more', '+'))
+  // the places that are left: needed, or unknown as long as nothing is counted
+  const left = view.others === undefined ? 'copy unknown' : 'copy need'
+  for (let i = others; i < target; i++) row.append(el('i', left))
   return row
+}
+
+// A button that opens and closes what key stands for: a folder or a node.
+function opener (kind, label, key, onClick) {
+  const button = el('button')
+  button.type = 'button'
+  button.ariaExpanded = opened.has(key)
+  button.onclick = () => onClick(key)
+  button.append(icon(kind), label)
+  return button
 }
 
 // folder is the path to expand, empty for a file
 function nameCell (name, folder, depth) {
   const td = el('td', 'name')
   td.style.setProperty('--depth', depth)
-  if (!folder) {
-    td.append(icon('file'), name)
-    return td
-  }
-  const button = el('button')
+  if (folder) td.append(opener('folder', name, folder, toggle))
+  else td.append(icon('file'), name)
+  return td
+}
+
+// The node a file came from, which for a file that was added here is this one.
+// Its name stands for its peer ID, and a click copies that.
+function sourceCell (file) {
+  const id = file.From || self
+  const td = el('td', 'source')
+  if (!id) return td
+  const button = el('button', 'named', called(id))
   button.type = 'button'
-  button.ariaExpanded = opened.has(folder)
-  button.onclick = () => toggle(folder)
-  button.append(icon('folder'), name)
+  button.title = `Copy peer ID ${id}`
+  copyOnClick(button, () => id)
   td.append(button)
   return td
 }
@@ -174,7 +147,8 @@ function row (file) {
   const view = describe(file)
   const path = `/ipfs/${file.Cid}`
   const folder = folders.get(file.Cid)
-  const tr = el('tr')
+  // what was taken from another node stands out from what was added here
+  const tr = el('tr', file.From ? 'taken' : '')
 
   const count = el('td')
   count.append(copies(view))
@@ -182,16 +156,14 @@ function row (file) {
   const actions = el('td', 'actions')
   if (gateway && !folder) actions.append(openLink(path, view.name))
   const copy = action('button', 'link', 'Copy link')
-  copy.onclick = async () => {
-    await navigator.clipboard.writeText(`ipfs://${file.Cid}?filename=${encodeURIComponent(view.name)}`)
-    copy.replaceChildren(icon('done'))
-    setTimeout(() => copy.replaceChildren(icon('link')), 1500)
-  }
+  copy.append(icon('done'))
+  copyOnClick(copy, () => shareLink(shareGateway, file.Cid))
   const remove = action('button', 'remove', 'Remove')
-  remove.onclick = () => confirmRemove(file, view)
+  remove.classList.add('quiet')
+  remove.onclick = () => removeFile(file, view)
   actions.append(copy, remove)
 
-  tr.append(nameCell(view.name, folder && path, 0), count, el('td', 'note', view.note), actions)
+  tr.append(nameCell(view.name, folder && path, 0), sourceCell(file), count, actions)
   return folder && opened.has(path) ? [tr, ...inside(path, 1)] : [tr]
 }
 
@@ -200,7 +172,6 @@ function inside (path, depth) {
   if (!Array.isArray(listing)) {
     const tr = el('tr', 'inside')
     const td = el('td', 'note', listing ? 'could not open this folder' : 'opening...')
-    td.colSpan = 4
     td.style.setProperty('--depth', depth)
     tr.append(td)
     return [tr]
@@ -213,11 +184,97 @@ function inside (path, depth) {
     const tr = el('tr', 'inside')
     const actions = el('td', 'actions')
     if (gateway && !folder) actions.append(openLink(child, entry.Name))
-    tr.append(nameCell(entry.Name, folder && child, depth), el('td'), el('td', 'note', folder ? '' : size(entry.Size)), actions)
+    tr.append(nameCell(entry.Name, folder && child, depth), el('td', 'note', folder ? '' : size(entry.Size)), actions)
     rows.push(tr)
     if (folder && opened.has(child)) rows.push(...inside(child, depth + 1))
   }
   return rows
+}
+
+// The name a node gives itself, which may be none.
+function given (id) {
+  return id === self ? alias : nodes.get(id)?.Name
+}
+
+// What a node is called: its name, or the end of its peer ID without one.
+function called (id) {
+  return given(id) || `Node ${tail(id)}`
+}
+
+function showName () {
+  $('name').textContent = self ? called(self) : alias
+}
+
+// Any node can give itself any name, so where nodes are told apart the end
+// of the peer ID stays in sight.
+function nodeName (id) {
+  const name = given(id)
+  return name ? `${name} (${tail(id)})` : called(id)
+}
+
+// The nodes that are listed: the collaborators, the added ones, then the others that were found.
+function known () {
+  return new Set([...collaborators, ...peers, ...nodes.keys()])
+}
+
+// A node opens like a folder and shows what it publishes.
+function nodeRow (id) {
+  const listed = nodes.get(id)?.Files || []
+  const joined = collaborators.has(id)
+  const tr = el('tr', joined ? 'joined' : '')
+
+  const td = el('td', 'name')
+  const button = opener('node', nodeName(id), id, toggleNode)
+  button.title = id
+  td.append(button)
+
+  const notes = [nodes.has(id) ? `${listed.length} ${listed.length === 1 ? 'file' : 'files'}` : 'not reached']
+  const yours = listed.filter((file) => file.From === self).length
+  if (yours > 0) notes.push(`${yours} of yours`)
+  if (joined) notes.unshift('collaborating')
+
+  // the cross ends a collaboration first, and forgets the node after that
+  const actions = el('td', 'actions')
+  if (!joined) {
+    const join = action('button', 'collaborate', 'Collaborate')
+    join.onclick = () => collaborate(id)
+    actions.append(join)
+  }
+  if (joined || peers.has(id)) {
+    const drop = action('button', 'remove', joined ? 'End collaboration' : 'Forget')
+    drop.classList.add('quiet')
+    drop.onclick = () => (joined ? leave(id) : forget(id))
+    actions.append(drop)
+  }
+
+  tr.append(td, el('td', 'note', notes.join(' · ')), actions)
+  return opened.has(id) ? [tr, ...listed.flatMap((file) => offered(id, file))] : [tr]
+}
+
+function offered (id, file) {
+  const name = title(file)
+  const path = `/ipfs/${file.Cid}`
+  const folder = folders.get(file.Cid)
+  const own = files.find((kept) => kept.Cid === file.Cid)
+  const left = blocked.has(file.Cid)
+  // a file that was taken from another node looks here as it does in the own files
+  const tr = el('tr', own?.From ? 'inside taken' : 'inside')
+
+  let note = ''
+  if (own) note = 'in your files'
+  else if (left) note = 'removed by you'
+  else if (file.From) note = `from ${nodeName(file.From)}`
+
+  const actions = el('td', 'actions')
+  if (gateway && !folder) actions.append(openLink(path, name))
+  if (!own) {
+    const take = action('button', 'replicate', left ? 'Take on again' : 'Add to your files')
+    take.onclick = () => takeOn(id, file)
+    actions.append(take)
+  }
+
+  tr.append(nameCell(name, folder && path, 1), el('td', 'note', note), actions)
+  return folder && opened.has(path) ? [tr, ...inside(path, 2)] : [tr]
 }
 
 async function toggle (path) {
@@ -238,12 +295,19 @@ async function toggle (path) {
   draw()
 }
 
+function toggleNode (id) {
+  if (!opened.delete(id)) opened.add(id)
+  draw()
+  findFolders()
+}
+
 // A registration does not say if it is a file or a folder, the node has to look.
 let looking = false
 async function findFolders () {
   if (looking) return
   looking = true
-  for (const file of files) {
+  const shown = [...nodes].flatMap(([id, state]) => (opened.has(id) ? state.Files : []))
+  for (const file of [...files, ...shown]) {
     if (folders.has(file.Cid)) continue
     try {
       const [stat] = await api('files/stat', { arg: `/ipfs/${file.Cid}`, timeout: '10s' })
@@ -260,6 +324,7 @@ function draw () {
   $('files').replaceChildren(...files.flatMap(row))
   $('list').hidden = files.length === 0
   $('empty').hidden = files.length > 0
+  $('found').replaceChildren(...[...known()].flatMap(nodeRow))
 }
 
 function banner (text) {
@@ -290,6 +355,8 @@ function job (name) {
 }
 
 function explain (error) {
+  if (error.message.includes('invalid peer ID')) return 'This is not a peer ID.'
+  if (error.message.includes('cannot add itself')) return 'This is the peer ID of this node.'
   if (error.message.includes('already registered')) return 'already in your files'
   if (error.message.includes('not enabled')) return 'replication is switched off on this device'
   return error.message
@@ -334,34 +401,12 @@ async function readEntry (entry) {
   }
 }
 
-// Accepts ipfs://CID, /ipfs/CID, a gateway URL or a bare CID.
-function parseLink (text) {
-  const input = text.trim()
-  let path = ''
-  let name = ''
-  try {
-    const url = new URL(input)
-    name = url.searchParams.get('filename') || ''
-    const subdomain = url.hostname.match(/^([a-z0-9]+)\.ipfs\./i)
-    if (url.protocol === 'ipfs:') path = `/ipfs/${url.host}${url.pathname}`
-    else if (url.pathname.startsWith('/ipfs/')) path = url.pathname
-    else if (subdomain) path = `/ipfs/${subdomain[1]}${url.pathname}`
-  } catch {
-    if (/^\/ipfs\/\S+$/.test(input)) path = input
-    else if (/^[A-Za-z0-9]{40,}$/.test(input)) path = `/ipfs/${input}`
-  }
-  if (!path) return null
-  path = decodeURI(path).replace(/\/+$/, '')
-  const parts = path.split('/')
-  if (!name && parts.length > 3) name = parts[parts.length - 1]
-  return { path, name }
-}
-
 async function addLink (link) {
   const j = job(link.name || 'Shared')
   try {
     const params = { arg: link.path }
     if (link.name) params.name = link.name
+    if (link.from) params.from = link.from
     await api('pin/ondemand/add', params)
     j.done()
   } catch (error) {
@@ -370,21 +415,77 @@ async function addLink (link) {
   await refresh()
 }
 
-function confirmRemove (file, view) {
-  const dialog = $('confirm')
-  $('confirm-text').textContent = view.here
+// Runs a change on the node and shows the list as it is afterwards.
+async function change (request) {
+  try {
+    await request()
+    banner('')
+  } catch (error) {
+    banner(explain(error))
+  }
+  await refresh()
+  draw()
+}
+
+async function removeFile (file, view) {
+  // a collaborator's file would come back with its next list, so it is blocked
+  const source = collaborators.has(file.From) ? file.From : ''
+  let question = view.here
     ? `Remove "${view.name}"? This device deletes its copy.`
     : `Remove "${view.name}" from your files?`
-  dialog.onclose = async () => {
-    if (dialog.returnValue !== 'ok') return
-    try {
-      await api('pin/ondemand/rm', { arg: file.Cid })
-    } catch (error) {
-      banner(explain(error))
-    }
-    await refresh()
+  if (source) question += ` ${nodeName(source)} lists it, and this device will not take it on again.`
+  if (!await ask(question, [['', 'Keep'], ['ok', 'Remove', true]])) return
+
+  await change(async () => {
+    await api(source ? 'eduba/block/add' : 'pin/ondemand/rm', { arg: file.Cid })
+    if (source) blocked.add(file.Cid)
+  })
+}
+
+async function takeOn (id, file) {
+  if (blocked.has(file.Cid)) {
+    await change(async () => {
+      await api('eduba/block/rm', { arg: file.Cid })
+      blocked.delete(file.Cid)
+    })
   }
-  dialog.showModal()
+  await addLink({ path: `/ipfs/${file.Cid}`, name: title(file), from: id })
+}
+
+async function collaborate (id) {
+  const question = `Collaborate with ${nodeName(id)}?
+
+This device will replicate every file that node adds, now and later, without asking you again. It fetches, stores and announces them before you have seen them.
+
+You can remove single files afterwards and end the collaboration at any time.`
+  if (!await ask(question, [['', 'Cancel'], ['ok', 'Collaborate']])) return
+
+  await change(async () => {
+    await api('eduba/collab/add', { arg: id, timeout: '120s' })
+    collaborators.add(id)
+    peers.add(id)
+  })
+}
+
+// A node that is still found on the network comes back with the next search.
+async function forget (id) {
+  await change(async () => {
+    await api('eduba/peer/rm', { arg: id })
+    peers.delete(id)
+    nodes.delete(id)
+    opened.delete(id)
+  })
+}
+
+async function leave (id) {
+  const question = `End the collaboration with ${nodeName(id)}? This device can keep the files it took from that node, or remove them.`
+  const answer = await ask(question, [['', 'Cancel'], ['keep', 'Keep its files'], ['prune', 'Remove its files', true]])
+  if (!answer) return
+
+  await change(async () => {
+    await api('eduba/collab/rm', { arg: id, prune: answer === 'prune' })
+    collaborators.delete(id)
+  })
 }
 
 let expiry // the timer that drops the live counts
@@ -392,7 +493,7 @@ async function checkNow () {
   const button = $('check')
   button.disabled = true
   try {
-    for (const file of await api('pin/ondemand/ls', { live: true })) {
+    for (const file of await api('pin/ondemand/ls', { live: true, 'num-providers': target + 1 })) {
       if (!file.ProvidersUnknown) live.set(file.Cid, file.Providers)
     }
     clearTimeout(expiry)
@@ -406,6 +507,33 @@ async function checkNow () {
     banner(explain(error))
   }
   button.disabled = false
+}
+
+// The node stops counting the copies of a file once there are enough.
+// Whether there is one more, which the plus stands for, takes another
+// lookup. The page asks for it while it is open, for the files that have
+// just enough: a few at a time, and each one again after MORE_TTL.
+let counting = false
+async function countMore () {
+  if (counting) return
+  const now = Date.now()
+  const due = files
+    .filter((file) => counted(file) === target && now - (asked.get(file.Cid) ?? 0) > MORE_TTL)
+    .slice(0, MORE_AT_ONCE)
+  if (due.length === 0) return
+
+  counting = true
+  for (const file of due) asked.set(file.Cid, now)
+  try {
+    const cids = due.map((file) => ['arg', file.Cid])
+    for (const file of await api('pin/ondemand/ls', [['live', true], ['num-providers', target + 1], ...cids])) {
+      if (!file.ProvidersUnknown) more.set(file.Cid, file.Providers)
+    }
+    draw()
+  } catch {
+    // without an answer the count of the node stays
+  }
+  counting = false
 }
 
 // Runs every few seconds. An unchanged list is not drawn again, which would lose the focus.
@@ -424,6 +552,32 @@ async function refresh () {
     draw()
   }
   findFolders()
+  countMore()
+}
+
+async function readNode (id) {
+  const [state] = await api('eduba/show', { arg: id, timeout: '60s' })
+  nodes.set(id, state)
+  draw()
+}
+
+// Any peer can pin the marker. One is listed as a node once its files can be read.
+function look (id) {
+  readNode(id).catch(() => {})
+}
+
+async function findNodes () {
+  try {
+    const [added, joined, left] = await Promise.all([api('eduba/peer/ls'), api('eduba/collab/ls'), api('eduba/block/ls')])
+    peers = new Set(added.map((peer) => peer.ID))
+    collaborators = new Set(joined.map((peer) => peer.ID))
+    blocked = new Set(left.map((entry) => entry.Cid))
+    draw()
+    for (const id of known()) look(id)
+    await stream('eduba/nodes', (peer) => { if (!nodes.has(peer.ID)) look(peer.ID) })
+  } catch {
+    // without a connection the list stays as it is
+  }
 }
 
 async function loadConfig () {
@@ -437,6 +591,11 @@ async function loadConfig () {
     gateway = `http://${host}:${match[2]}`
   }
 
+  $('invisible').hidden = Boolean(config.Eduba?.Visible)
+  alias = config.Eduba?.Alias || ''
+  shareGateway = config.Eduba?.ShareGateway || ''
+  showName()
+
   if (!config.Experimental?.OnDemandPinningEnabled) {
     banner('This node is not set up for Eduba. Apply the "eduba" profile and restart it.')
   }
@@ -447,9 +606,14 @@ async function nodeStatus () {
   const node = $('node')
   try {
     const [[swarm], [nat], [id]] = await Promise.all([api('swarm/peers'), api('swarm/addrs/autonat'), api('id')])
-    const peers = swarm.Peers?.length || 0
-    node.className = peers > 0 ? '' : 'down'
-    if (peers === 0) {
+    const connected = swarm.Peers?.length || 0
+    if (self !== id.ID) {
+      self = id.ID
+      showName()
+      draw() // the files that were added here show it as their source
+    }
+    node.className = connected > 0 ? '' : 'down'
+    if (connected === 0) {
       node.textContent = 'no connection'
       return
     }
@@ -463,7 +627,7 @@ async function nodeStatus () {
       const relay = (id.Addresses || []).some((addr) => addr.includes('/p2p-circuit'))
       reach = `behind ${kind}, ${relay ? 'relay and hole punching' : 'not reachable'}`
     }
-    node.textContent = `${peers} ${peers === 1 ? 'peer' : 'peers'} · ${reach}`
+    node.textContent = `${connected} ${connected === 1 ? 'peer' : 'peers'} · ${reach}`
   } catch {
     node.className = 'down'
     node.textContent = 'not running'
@@ -473,7 +637,7 @@ async function nodeStatus () {
 async function storage () {
   try {
     const [repo] = await api('repo/stat', { 'size-only': true })
-    $('storage').textContent = `${size(repo.RepoSize)} of ${size(repo.StorageMax)} used on this device`
+    $('storage').textContent = `${size(repo.RepoSize)} of ${size(repo.StorageMax)} used`
     $('storage').hidden = false
   } catch {
     $('storage').hidden = true
@@ -516,7 +680,7 @@ $('folder-picker').onchange = (e) => {
 }
 
 $('link').oninput = () => $('link').setCustomValidity('')
-$('add-link').onsubmit = (e) => {
+$('add-link').onsubmit = async (e) => {
   e.preventDefault()
   const link = parseLink($('link').value)
   if (!link) {
@@ -526,7 +690,56 @@ $('add-link').onsubmit = (e) => {
   }
   adding.close()
   $('link').value = ''
-  addLink(link)
+  const name = await askName(link.name)
+  if (name) addLink({ ...link, name })
+}
+
+$('peer').oninput = () => $('peer').setCustomValidity('')
+$('add-peer').onsubmit = async (e) => {
+  e.preventDefault()
+  const id = $('peer').value.trim()
+  if (!id) return
+  try {
+    await api('eduba/peer/add', { arg: id })
+  } catch (error) {
+    $('peer').setCustomValidity(explain(error))
+    $('peer').reportValidity()
+    return
+  }
+  // it is listed at once and opens to show its files as soon as they are read
+  peers.add(id)
+  opened.add(id)
+  $('peer').value = ''
+  draw()
+  look(id)
+}
+
+// The name turns into a field while it is edited. Leaving the field saves it.
+function editName (editing) {
+  $('name').hidden = editing
+  $('alias').hidden = !editing
+}
+
+copyOnClick($('name'), () => self)
+
+$('rename').append(icon('edit'))
+$('rename').onclick = () => {
+  $('alias').value = alias
+  editName(true)
+  $('alias').select()
+}
+$('alias').onkeydown = (e) => {
+  if (e.key === 'Escape') $('alias').value = alias
+  if (e.key === 'Escape' || e.key === 'Enter') $('alias').blur()
+}
+$('alias').onblur = () => {
+  editName(false)
+  const name = $('alias').value.trim()
+  if (name === alias) return
+  alias = name
+  showName()
+  // the value goes as JSON, which an empty alias needs
+  change(() => api('config', [['arg', 'Eduba.Alias'], ['arg', JSON.stringify(alias)], ['json', true]]))
 }
 
 $('check').append(icon('refresh'))
@@ -547,6 +760,7 @@ window.addEventListener('drop', async (e) => {
   e.preventDefault()
   entered = 0
   document.body.classList.remove('dropping')
+  adding.close()
   // the entries are only readable while the event is handled
   const entries = [...e.dataTransfer.items].map((item) => item.webkitGetAsEntry()).filter(Boolean)
   const items = []
@@ -558,4 +772,5 @@ loadConfig().catch(() => {}).finally(() => {
   every(4000, refresh)
   every(15000, nodeStatus)
   every(60000, storage)
+  every(5 * 60000, findNodes)
 })

@@ -1,0 +1,83 @@
+// Elements, icons and dialogs.
+
+export const $ = (id) => document.getElementById(id)
+
+export function el (tag, className, text) {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  if (text !== undefined) node.textContent = text
+  return node
+}
+
+const ICONS = {
+  file: 'M4 2.5h5l3 3v8h-8zM9 2.5v3h3',
+  folder: 'M2.5 4h4l1.5 1.5h5.5v7h-11z',
+  node: 'M2.5 7.5L8 3l5.5 4.5M4 6.5v6.5h8v-6.5',
+  open: 'M6.5 3.5h-3v9h9v-3M9.5 2.5h4v4M13.5 2.5l-6 6',
+  link: 'M6.5 9.5l3-3M7.5 4.5l1-1a2.5 2.5 0 0 1 3.5 3.5l-1 1M8.5 11.5l-1 1a2.5 2.5 0 0 1-3.5-3.5l1-1',
+  done: 'M3 8.5l3.5 3.5 6.5-7',
+  remove: 'M4 4l8 8M12 4l-8 8',
+  edit: 'M3 13h2.5l7-7-2.5-2.5-7 7zM9 5l2.5 2.5',
+  replicate: 'M3 5.5h4.5L10 8v5.5H3zM6 5.5v-3h4.5L13 5v5.5h-3',
+  collaborate: 'M9.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0zM13.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z',
+  refresh: 'M14.7 3.3v3.6h-3.6M13.2 9.9a5.4 5.4 0 1 1-1.27-5.62l2.77 2.62'
+}
+
+export function icon (name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  const path = document.createElementNS(svg.namespaceURI, 'path')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  path.setAttribute('d', ICONS[name])
+  svg.append(path)
+  return svg
+}
+
+// A link or a button that shows only an icon.
+export function action (tag, name, label) {
+  const node = el(tag, 'icon')
+  if (tag === 'button') node.type = 'button'
+  node.title = label
+  node.ariaLabel = label
+  node.append(icon(name))
+  return node
+}
+
+// Makes a button copy a text and marks it as copied for a moment. How that
+// shows is up to the stylesheet.
+export function copyOnClick (button, text) {
+  button.onclick = async () => {
+    await navigator.clipboard.writeText(text())
+    button.classList.add('copied')
+    setTimeout(() => button.classList.remove('copied'), 1500)
+  }
+}
+
+// Asks in a dialog. A choice is a value, a label and whether it is hard to undo.
+// Resolves with the chosen value, which is empty when the dialog is dismissed.
+export function ask (question, choices) {
+  const dialog = $('ask')
+  $('question').textContent = question
+  $('choices').replaceChildren(...choices.map(([value, label, risky]) => {
+    const button = el('button', risky ? 'risky' : '', label)
+    button.value = value
+    return button
+  }))
+  dialog.returnValue = ''
+  return new Promise((resolve) => {
+    dialog.onclose = () => resolve(dialog.returnValue)
+    dialog.showModal()
+  })
+}
+
+// A link says where a file is, not what it is called. Resolves with the name
+// the user gives it, which is empty when the dialog is dismissed.
+export function askName (suggested) {
+  const dialog = $('naming')
+  $('file-name').value = suggested
+  dialog.returnValue = ''
+  return new Promise((resolve) => {
+    dialog.onclose = () => resolve(dialog.returnValue && $('file-name').value.trim())
+    dialog.showModal()
+    $('file-name').select()
+  })
+}

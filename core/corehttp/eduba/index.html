@@ -14,45 +14,75 @@
         <h1>Eduba</h1>
         <img src="name.svg" alt="" title="é-dub-ba">
       </div>
+      <p id="invisible" hidden>invisible</p>
       <p id="node" role="status">connecting</p>
       <button id="add" type="button">Add files</button>
     </div>
   </header>
 
-  <main class="wrap">
-    <p id="banner" role="alert" hidden></p>
+  <main>
+    <section class="wrap">
+      <p id="banner" role="alert" hidden></p>
 
-    <input id="picker" type="file" multiple hidden>
-    <input id="folder-picker" type="file" webkitdirectory hidden>
+      <input id="picker" type="file" multiple hidden>
+      <input id="folder-picker" type="file" webkitdirectory hidden>
 
-    <ul id="jobs" aria-live="polite"></ul>
-
-    <p id="empty" hidden>No files yet. Add some, or drop them anywhere on this page.</p>
-
-    <div id="list" hidden>
-      <table>
-        <tbody id="files"></tbody>
-      </table>
-      <div class="below">
-        <p class="legend">
-          <span><i class="copy here on"></i>this device</span>
-          <span><i class="copy here on leaving"></i>released soon</span>
-          <span><i class="copy on"></i>another copy</span>
-          <span><i class="copy need"></i>still needed</span>
-        </p>
-        <button id="check" type="button" title="Check now" aria-label="Check now"></button>
+      <div class="heading">
+        <h2>This node:</h2>
+        <div class="self">
+          <button id="name" class="named" type="button" title="Copy peer ID"></button>
+          <input id="alias" type="text" maxlength="64" autocomplete="off" spellcheck="false"
+                 aria-label="Name that other nodes show for this node" hidden>
+          <button id="rename" class="icon" type="button" title="Rename this node" aria-label="Rename this node"></button>
+        </div>
+        <p id="storage" hidden></p>
       </div>
-    </div>
-  </main>
 
-  <footer class="wrap">
-    <p id="storage" hidden></p>
-  </footer>
+      <ul id="jobs" aria-live="polite"></ul>
+
+      <p id="empty" hidden>No files yet. Add some, or drop them anywhere on this page.</p>
+
+      <div id="list" hidden>
+        <table>
+          <tbody id="files"></tbody>
+        </table>
+        <div class="below">
+          <p class="legend">
+            <span><i class="copy here on"></i>this device</span>
+            <span><i class="copy here on leaving"></i>released soon</span>
+            <span><i class="copy on"></i>another copy</span>
+            <span><i class="copy need"></i>still needed</span>
+            <span><i class="copy unknown"></i>unknown</span>
+          </p>
+          <button id="check" class="icon" type="button" title="Check now" aria-label="Check now"></button>
+        </div>
+      </div>
+    </section>
+
+    <section class="others">
+      <div class="wrap">
+        <form id="add-peer" class="heading">
+          <h2>Other nodes</h2>
+          <input id="peer" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="Peer ID" aria-label="Peer ID of a node to add">
+          <button type="submit">Add</button>
+        </form>
+        <table>
+          <tbody id="found"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
 
   <dialog id="add-dialog" aria-label="Add">
     <div>
-      <button id="choose" type="button">Files</button>
-      <button id="choose-folder" type="button">Folder</button>
+      <div id="drop">
+        <p>Drop files or folders here</p>
+        <div>
+          <button id="choose" type="button">Upload file</button>
+          <button id="choose-folder" type="button">Upload folder</button>
+        </div>
+      </div>
       <form id="add-link">
         <input id="link" type="text" autocomplete="off" spellcheck="false"
                placeholder="Link" aria-label="Link to a shared file or folder">
@@ -61,14 +91,25 @@
     </div>
   </dialog>
 
-  <dialog id="confirm">
+  <dialog id="ask">
     <form method="dialog">
-      <p id="confirm-text"></p>
-      <button value="cancel">Keep</button>
-      <button value="ok">Remove</button>
+      <p id="question"></p>
+      <div id="choices" class="choices"></div>
     </form>
   </dialog>
 
-  <script src="app.js"></script>
+  <dialog id="naming">
+    <form method="dialog">
+      <label for="file-name">Name for this file or folder</label>
+      <input id="file-name" type="text" maxlength="255" pattern=".*\S.*" autocomplete="off" spellcheck="false" required>
+      <!-- Enter presses the first button of a form -->
+      <div class="choices">
+        <button value="ok">Add</button>
+        <button value="" formnovalidate>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
 </body>
 </html>

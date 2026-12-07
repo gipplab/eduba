@@ -11,6 +11,8 @@
   --here: #f0743e;
   --lost: #ff8a8a;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --column: 880px;
+  --margin: 20px;
 }
 
 * { box-sizing: border-box; }
@@ -23,18 +25,16 @@ body {
   font: 15px/1.5 system-ui, sans-serif;
 }
 
-.wrap { max-width: 880px; margin: 0 auto; padding: 0 20px; }
+.wrap { max-width: var(--column); margin: 0 auto; padding: 0 var(--margin); }
 p { margin: 0; }
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
-/* header: glazed bricks */
+/* header */
 
 header {
-  background:
-    linear-gradient(rgb(255 255 255 / 7%) 1px, transparent 1px) 0 0 / 100% 20px,
-    linear-gradient(90deg, rgb(255 255 255 / 7%) 1px, transparent 1px) 0 0 / 60px 100%,
-    var(--lapis);
+  background: var(--lapis);
   border-bottom: 1px solid var(--gold);
+  overflow-x: clip;
 }
 
 header .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; padding-top: 9px; padding-bottom: 7px; }
@@ -47,10 +47,22 @@ h1 {
 }
 
 header img { display: block; height: 12px; margin-top: 3px; }
+/* the title stays on the left, what follows it goes to the right */
+header .wrap > div { margin-right: auto; }
 
-#node { margin-left: auto; font: 12px var(--mono); }
+#invisible { color: var(--gold); font: 12px var(--mono); }
+#node { font: 12px var(--mono); }
 #node.down { color: var(--lost); }
-#add { padding: 4px 12px; border-color: var(--gold); background: var(--gold); color: var(--night); font-weight: 600; }
+/* The button runs off the right edge of the window, like a record that is not finished. */
+#add {
+  margin-right: calc(-1 * var(--margin) - max(0px, (100vw - var(--column)) / 2));
+  padding: 4px 12px;
+  border-color: var(--gold);
+  border-radius: 3px 0 0 3px;
+  background: var(--gold);
+  color: var(--night);
+  font-weight: 600;
+}
 
 /* controls */
 
@@ -68,8 +80,8 @@ button:hover { border-color: var(--ink); }
 button:disabled { color: var(--dim); cursor: default; }
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 
-#banner { margin-top: 20px; color: var(--lost); }
-#empty { margin-top: 40px; color: var(--dim); }
+#banner { margin-bottom: 20px; color: var(--lost); }
+#empty { margin-top: 14px; color: var(--dim); }
 
 body.dropping::after {
   content: "Drop to add";
@@ -90,23 +102,53 @@ body.dropping::after {
 
 /* the list: ruled like an account tablet */
 
-table { width: 100%; margin-top: 14px; border-collapse: collapse; }
+/* The rows of a list share its columns. The name of a file takes the room
+   that is left and keeps a minimum, the name of a node gives way before that. */
 
-td { padding: 11px 16px 11px 0; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+table { display: block; margin-top: 14px; }
+tbody { display: grid; grid-template-columns: minmax(170px, 1fr) auto auto; }
+#files { grid-template-columns: minmax(170px, 1fr) minmax(0, max-content) auto auto; }
+tr { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; border-bottom: 1px solid var(--rule); }
+
+td { padding: 11px 16px 11px 0; white-space: nowrap; }
 td:first-child { padding-left: calc(var(--depth, 0) * 23px); }
 td:last-child { padding-right: 0; }
 
-.name { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .name svg { margin-right: 7px; vertical-align: -3px; }
-.name button { padding: 0; border: 0; background: none; font-weight: inherit; }
-.name button:hover { text-decoration: underline; }
-.inside td { padding-top: 6px; padding-bottom: 6px; font-weight: 400; }
+.name button, .named { padding: 0; border: 0; background: none; font-weight: inherit; }
+.name button:hover, .named:hover { text-decoration: underline; }
+.joined .name, .taken .name { color: var(--gold); }
 .note { color: var(--dim); }
+.source { min-width: 0; }
+
+/* A node goes by its name, and a click on the name copies its peer ID. The
+   notice of that is a line without height above the name, shown in its place. */
+.named { display: block; max-width: 100%; overflow: hidden; color: var(--dim); text-align: left; text-overflow: ellipsis; }
+.named::before { content: "Peer ID copied"; display: none; height: 0; color: var(--dim); }
+.named.copied { color: transparent; }
+.named.copied::before { display: block; }
+
+/* In a column the notice takes its room all the time, unseen, so that the
+   column is wide enough for it and showing it moves nothing. */
+.source .named::before { display: block; visibility: hidden; }
+.source .named.copied::before { visibility: visible; }
+
+/* what is in a folder has a name, a size and actions, or one line that says why not */
+.inside td { padding-top: 6px; padding-bottom: 6px; font-weight: 400; }
+.inside .name { grid-column: 1 / -3; }
+.inside .note:only-child { grid-column: 1 / -1; }
 
 .actions { text-align: right; }
-.actions a, .actions button, #check { display: inline-flex; margin-left: 6px; padding: 5px; border: 0; background: none; color: var(--link); }
-.actions a:hover, .actions button:hover, #check:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
-.actions button:last-child { color: var(--dim); }
+.actions .icon { margin-left: 6px; }
+
+/* links and buttons that show only an icon */
+
+.icon { display: inline-flex; padding: 5px; border: 0; background: none; color: var(--link); }
+.icon:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.icon.quiet { color: var(--dim); }
+/* an icon that copies has a tick as its second icon and shows one of the two */
+.icon:not(.copied) svg + svg, .icon.copied svg:first-child { display: none; }
 
 /* one page per copy, the first one is this device */
 
@@ -122,17 +164,21 @@ td:last-child { padding-right: 0; }
 }
 
 .copy.need { background: var(--gold); }
+.copy.unknown { background: var(--dim); opacity: 0.55; }
 .copy.here { margin-right: 8px; background: var(--here); visibility: hidden; }
 .copy.here.on { visibility: visible; }
 .copy.here.leaving { background: repeating-linear-gradient(-45deg, var(--here) 0 2px, transparent 2px 4px); }
 
-.copy.need::after {
+.copy.need::after, .copy.unknown::after {
   content: "";
   position: absolute;
   inset: 0;
   background: var(--night);
   clip-path: polygon(12.5% 9.4%, 59.6% 9.4%, 87.5% 31.7%, 87.5% 90.6%, 12.5% 90.6%);
 }
+
+/* stands for the copies that are not drawn */
+.more { font: 600 14px/16px var(--mono); }
 
 .below { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 22px; color: var(--dim); font-size: 13px; }
@@ -141,37 +187,69 @@ td:last-child { padding-right: 0; }
 #check:disabled svg { animation: turn 1s linear infinite; }
 @keyframes turn { to { transform: rotate(1turn); } }
 
-footer.wrap { padding-top: 48px; padding-bottom: 40px; color: var(--dim); font-size: 13px; }
-#storage { font-family: var(--mono); font-size: 12px; }
+/* this node above, the other nodes below */
+
+main > .wrap { padding-top: 28px; padding-bottom: 40px; }
+
+.heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+h2, .self .named { font: 600 12px/1.2 var(--mono); letter-spacing: 0.2em; }
+h2 { margin: 0 8px 0 0; color: var(--dim); text-transform: uppercase; }
+#storage { margin-left: auto; color: var(--dim); font: 12px var(--mono); }
+
+/* the name of this node and what changes it */
+.self { display: flex; align-items: center; min-width: 0; }
+.self .icon { padding: 5px 2px; }
+#alias { flex: 0 1 200px; min-width: 80px; padding: 2px 8px; background: var(--night); }
+
+/* The other nodes are set apart from this one on a panel in the colour of
+   the header. The panel reaches a little past the column on both sides, so
+   that what is on it stays in line with the rest of the page. What is dim or
+   ruled is lighter there, to be seen on it. */
+.others { --reach: 12px; padding: 0 calc(var(--margin) - var(--reach)) 64px; }
+.others .wrap {
+  max-width: calc(var(--column) - 2 * (var(--margin) - var(--reach)));
+  padding: 20px var(--reach) 9px;
+  border-radius: 3px;
+  background: var(--lapis);
+  --rule: #3c5aa0;
+  --dim: #aab6d6;
+}
+.others tr:last-child { border-bottom: 0; }
+#peer { flex: 1 1 220px; min-width: 0; background: var(--night); font-family: var(--mono); font-size: 13px; }
 
 dialog { max-width: calc(100vw - 32px); padding: 0; border: 1px solid var(--rule); border-radius: 3px; background: var(--field); color: var(--ink); }
 dialog::backdrop { background: rgb(0 0 0 / 60%); }
 
-#add-dialog { width: 340px; }
-#add-dialog div { display: grid; gap: 8px; padding: 16px; }
-#add-dialog svg { margin-right: 9px; vertical-align: -3px; }
-#add-dialog div > button { text-align: left; }
+#add-dialog { width: 360px; }
+#add-dialog > div { display: grid; gap: 14px; padding: 16px; }
+#drop { display: grid; justify-items: center; gap: 12px; padding: 24px 16px 16px; border: 1px dashed var(--rule); border-radius: 3px; color: var(--dim); }
+body.dropping #drop { border-color: var(--gold); color: var(--ink); }
+#drop div { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+#drop button { color: var(--ink); }
+#drop svg { margin-right: 8px; vertical-align: -3px; }
 #add-link { display: flex; align-items: center; gap: 8px; padding-left: 13px; }
-#add-link svg { margin-right: 1px; }
+#add-link svg { margin-right: 1px; vertical-align: -3px; }
 #link { flex: 1; min-width: 0; background: var(--night); }
 
-#confirm { width: 380px; }
-#confirm form { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 20px; }
-#confirm p { flex-basis: 100%; margin-bottom: 10px; }
-#confirm button[value="ok"] { border-color: var(--lost); color: var(--lost); }
+#ask, #naming { width: 420px; }
+#ask form, #naming form { padding: 20px; }
+#question { margin-bottom: 18px; white-space: pre-line; }
+#naming label { display: block; margin-bottom: 8px; }
+#file-name { width: 100%; margin-bottom: 18px; background: var(--night); }
+.choices { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+#naming .choices { flex-direction: row-reverse; justify-content: flex-start; }
+.risky { border-color: var(--lost); color: var(--lost); }
 
 @media (max-width: 680px) {
-  #add { margin-left: auto; }
   #node { order: 1; flex-basis: 100%; margin: 6px 0 0; }
 
-  tr { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--rule); }
-  td { padding: 0; border: 0; }
-  .name { grid-column: 1 / -1; width: auto; max-width: none; }
-  .note { text-align: right; }
-  .actions { grid-column: 1 / -1; text-align: left; }
-  .actions > :first-child { margin-left: 0; }
+  /* a row folds: the file, the node it came from, then the rest on one line */
+  tbody { display: block; }
+  tr { grid-template-columns: 1fr auto; gap: 4px 12px; padding: 12px 0; }
+  td { padding: 0; }
+  .name, .source { grid-column: 1 / -1; }
 
   tr.inside { grid-template-columns: 1fr auto auto; padding: 6px 0; }
   .inside td:empty { display: none; }
-  .inside .name, .inside .actions { grid-column: auto; }
+  .inside .name { grid-column: auto; }
 }
