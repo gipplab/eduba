@@ -183,6 +183,22 @@ func TestEdubaCollaboration(t *testing.T) {
 		assert.Contains(t, second.IPFS("eduba", "show", first.PeerID().String()).Stdout.String(), passed)
 	})
 
+	t.Run("a file that is registered already stays the node's own", func(t *testing.T) {
+		t.Parallel()
+		first, second, cid := start(t, func(_, second *harness.Node) {
+			edubaRegister(second, "replicated in "+t.Name(), "own.txt")
+		})
+		id := first.PeerID().String()
+		follow(t, second, first, func(ct *assert.CollectT, registered string) {
+			assert.Contains(ct, registered, cid)
+			assert.Contains(ct, registered, `name="own.txt"`)
+			assert.NotContains(ct, registered, "from="+id)
+		})
+
+		second.IPFS("eduba", "collab", "rm", "--prune", id)
+		assert.Contains(t, registered(second), cid)
+	})
+
 	t.Run("a blocked file stays out until it is unblocked", func(t *testing.T) {
 		t.Parallel()
 		first, second, cid := start(t, nil)
@@ -209,15 +225,37 @@ func TestEdubaCollaboration(t *testing.T) {
 			assert.Contains(ct, registered, cid)
 		})
 
+		// a collaborator is remembered and cannot be forgotten while it is one
+		assert.Equal(t, id, second.IPFS("eduba", "peer", "ls").Stdout.Trimmed())
+		assert.NotEqual(t, 0, second.RunIPFS("eduba", "peer", "rm", id).ExitCode())
+
 		second.IPFS("eduba", "collab", "rm", id)
 		assert.Empty(t, second.IPFS("eduba", "collab", "ls").Stdout.Trimmed())
 		assert.Contains(t, registered(second), cid)
+		assert.Equal(t, id, second.IPFS("eduba", "peer", "ls").Stdout.Trimmed())
 
 		second.IPFS("eduba", "collab", "add", id)
 		second.IPFS("eduba", "collab", "rm", "--prune", id)
 		assert.NotContains(t, registered(second), cid)
 
 		assert.NotEqual(t, 0, second.RunIPFS("eduba", "collab", "rm", id).ExitCode())
+	})
+
+	t.Run("an added node stays listed until it is forgotten", func(t *testing.T) {
+		t.Parallel()
+		nodes := harness.NewT(t).NewNodes(2).Init("--profile=test,eduba")
+		node, other := nodes[0], nodes[1].PeerID().String()
+		node.StartDaemon("--offline")
+		defer node.StopDaemon()
+
+		// the other node does not run, an added node need not be reachable
+		node.IPFS("eduba", "peer", "add", other)
+		assert.Equal(t, other, node.IPFS("eduba", "peer", "ls").Stdout.Trimmed())
+
+		node.IPFS("eduba", "peer", "rm", other)
+		assert.Empty(t, node.IPFS("eduba", "peer", "ls").Stdout.Trimmed())
+
+		assert.NotEqual(t, 0, node.RunIPFS("eduba", "peer", "add", node.PeerID().String()).ExitCode())
 	})
 
 	t.Run("a node does not collaborate with itself", func(t *testing.T) {
@@ -227,6 +265,6 @@ func TestEdubaCollaboration(t *testing.T) {
 
 		res := node.RunIPFS("eduba", "collab", "add", node.PeerID().String())
 		assert.NotEqual(t, 0, res.ExitCode())
-		assert.Contains(t, res.Stderr.String(), "cannot collaborate with itself")
+		assert.Contains(t, res.Stderr.String(), "cannot add itself")
 	})
 }

@@ -33,6 +33,7 @@ From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was
 - `ipfs pin ondemand add --name` and `--from`, a display name and the node a file was taken from, stored with the registration.
 - `ipfs pin ondemand ls --live --num-providers`, a live count that ends once it has found that many providers.
 - Visible nodes, see [`Eduba.Visible`](docs/config.md#edubavisible). A visible node publishes the list of its files under its IPNS name, with the alias from [`Eduba.Alias`](docs/config.md#edubaalias). `ipfs eduba nodes` finds visible nodes and `ipfs eduba show <peer ID>` reads what one publishes. The profile makes a node visible.
+- A list of other nodes that stay in view until they are forgotten: `ipfs eduba peer`.
 - Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`.
 - The launcher `bin/eduba`.
 
@@ -73,6 +74,7 @@ $ ipfs eduba collab ls
 
 - The list of a collaborator is read every 5 minutes. A file it no longer lists is let go here too.
 - Files that the collaborator took from third nodes are left out. Trusting a node does not extend to the nodes it trusts.
+- A file that is registered here already stays as it is, under the name it has here. It does not count as taken from the collaborator, so it stays when the collaborator drops it and when the collaboration ends.
 - A node that cannot be reached keeps its place, and its files stay registered. That is the case collaboration is there for.
 
 A single file is kept out with `ipfs eduba block add <CID>`, which also removes it here. `ipfs eduba block rm` lets it in again.

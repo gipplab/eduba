@@ -37,6 +37,7 @@ publishes for on-demand pinning, now and whenever the list changes.
 	Subcommands: map[string]*cmds.Command{
 		"nodes":  edubaNodesCmd,
 		"show":   edubaShowCmd,
+		"peer":   edubaPeerCmd,
 		"collab": edubaCollabCmd,
 		"block":  edubaBlockCmd,
 	},
@@ -190,6 +191,100 @@ func edubaCollaborators(req *cmds.Request, env cmds.Environment) (*eduba.Collabo
 	return eduba.NewCollaborators(api, n.Pinning, n.OnDemandPinStore, n.Repo.Datastore(), n.OnDemandPinChecker), nil
 }
 
+var edubaPeerCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Manage the nodes that stay in the list of other nodes.",
+		ShortDescription: `
+A node that is added stays listed until it is removed, also while it cannot
+be reached. Starting a collaboration adds the node as well.
+`,
+	},
+	Subcommands: map[string]*cmds.Command{
+		"add": edubaPeerAddCmd,
+		"rm":  edubaPeerRmCmd,
+		"ls":  edubaPeerLsCmd,
+	},
+}
+
+// edubaPeerRun applies change to the peer given as the argument.
+func edubaPeerRun(change func(*eduba.Collaborators, context.Context, peer.ID) error) cmds.Function {
+	return func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		collaborators, err := edubaCollaborators(req, env)
+		if err != nil {
+			return err
+		}
+		id, err := edubaPeerArg(req)
+		if err != nil {
+			return err
+		}
+		if err := change(collaborators, req.Context, id); err != nil {
+			return err
+		}
+		return emitNode(res, id)
+	}
+}
+
+// edubaPeerList emits the peers that list returns.
+func edubaPeerList(list func(*eduba.Collaborators, context.Context) ([]peer.ID, error)) cmds.Function {
+	return func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		collaborators, err := edubaCollaborators(req, env)
+		if err != nil {
+			return err
+		}
+		ids, err := list(collaborators, req.Context)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := emitNode(res, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+var edubaPeerAddCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Add a node to the list of other nodes.",
+	},
+	Arguments: []cmds.Argument{
+		cmds.StringArg("peer", true, false, "Peer ID of the node."),
+	},
+	Type:     EdubaNodeOutput{},
+	Run:      edubaPeerRun((*eduba.Collaborators).Remember),
+	Encoders: edubaNodeEncoders,
+}
+
+var edubaPeerRmCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Forget a node.",
+		ShortDescription: `
+Takes the node off the list of other nodes. A collaboration with it has to be
+ended first, with 'ipfs eduba collab rm'.
+`,
+	},
+	Arguments: []cmds.Argument{
+		cmds.StringArg("peer", true, false, "Peer ID of the node."),
+	},
+	Type:     EdubaNodeOutput{},
+	Run:      edubaPeerRun((*eduba.Collaborators).Forget),
+	Encoders: edubaNodeEncoders,
+}
+
+var edubaPeerLsCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "List the nodes that were added.",
+	},
+	Type:     EdubaNodeOutput{},
+	Run:      edubaPeerList((*eduba.Collaborators).Remembered),
+	Encoders: edubaNodeEncoders,
+}
+
 var edubaCollabCmd = &cmds.Command{
 	Status: cmds.Experimental,
 	Helptext: cmds.HelpText{
@@ -292,23 +387,8 @@ var edubaCollabLsCmd = &cmds.Command{
 	Helptext: cmds.HelpText{
 		Tagline: "List the nodes this node collaborates with.",
 	},
-	Type: EdubaNodeOutput{},
-	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
-		collaborators, err := edubaCollaborators(req, env)
-		if err != nil {
-			return err
-		}
-		ids, err := collaborators.List(req.Context)
-		if err != nil {
-			return err
-		}
-		for _, id := range ids {
-			if err := emitNode(res, id); err != nil {
-				return err
-			}
-		}
-		return nil
-	},
+	Type:     EdubaNodeOutput{},
+	Run:      edubaPeerList((*eduba.Collaborators).List),
 	Encoders: edubaNodeEncoders,
 }
 

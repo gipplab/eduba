@@ -26,17 +26,20 @@ const (
 )
 
 var (
+	peersKey         = datastore.NewKey("/eduba/peers")
 	collaboratorsKey = datastore.NewKey("/eduba/collaborators")
 	blockedKey       = datastore.NewKey("/eduba/blocked")
 )
 
 var (
 	ErrNotCollaborating = errors.New("not collaborating with this node")
-	ErrSelf             = errors.New("a node cannot collaborate with itself")
+	ErrCollaborating    = errors.New("still collaborating with this node")
+	ErrSelf             = errors.New("a node cannot add itself")
 )
 
 // Collaborators replicates what the nodes this node collaborates with
-// publish, now and whenever they change it.
+// publish, now and whenever they change it. It remembers those nodes, and
+// the ones that were added to look at, until they are forgotten.
 //
 // It keeps no state of its own besides the datastore, so the daemon and the
 // commands each use their own.
@@ -92,9 +95,16 @@ func (c *Collaborators) read(ctx context.Context, id peer.ID) (State, error) {
 	return Read(ctx, c.api, id, options.Name.Cache(false))
 }
 
-// Add starts collaborating with id and replicates what it publishes. For a
-// node that is a collaborator already it brings the registrations up to date.
-func (c *Collaborators) Add(ctx context.Context, id peer.ID) error {
+// Remember keeps id in the list of other nodes until Forget takes it off.
+func (c *Collaborators) Remember(ctx context.Context, id peer.ID) error {
+	if err := c.other(ctx, id); err != nil {
+		return err
+	}
+	return c.ds.Put(ctx, peersKey.ChildString(id.String()), nil)
+}
+
+// other reports an error for the ID of this node itself.
+func (c *Collaborators) other(ctx context.Context, id peer.ID) error {
 	self, err := c.api.Key().Self(ctx)
 	if err != nil {
 		return err
@@ -102,10 +112,40 @@ func (c *Collaborators) Add(ctx context.Context, id peer.ID) error {
 	if self.ID() == id {
 		return ErrSelf
 	}
+	return nil
+}
 
+// Forget takes id off the list of other nodes. A collaboration has to be
+// ended first.
+func (c *Collaborators) Forget(ctx context.Context, id peer.ID) error {
+	collaborating, err := c.ds.Has(ctx, collaboratorsKey.ChildString(id.String()))
+	if err != nil {
+		return err
+	}
+	if collaborating {
+		return fmt.Errorf("%s: %w", id, ErrCollaborating)
+	}
+	return c.ds.Delete(ctx, peersKey.ChildString(id.String()))
+}
+
+// Remembered returns the nodes that were added and not forgotten.
+func (c *Collaborators) Remembered(ctx context.Context) ([]peer.ID, error) {
+	return c.ids(ctx, peersKey)
+}
+
+// Add starts collaborating with id and replicates what it publishes. For a
+// node that is a collaborator already it brings the registrations up to date.
+// The node is remembered, also after the collaboration has ended.
+func (c *Collaborators) Add(ctx context.Context, id peer.ID) error {
+	if err := c.other(ctx, id); err != nil {
+		return err
+	}
 	// a node that cannot be read is not added
 	state, err := c.read(ctx, id)
 	if err != nil {
+		return err
+	}
+	if err := c.ds.Put(ctx, peersKey.ChildString(id.String()), nil); err != nil {
 		return err
 	}
 	if err := c.ds.Put(ctx, collaboratorsKey.ChildString(id.String()), nil); err != nil {
@@ -129,6 +169,8 @@ func (c *Collaborators) mirror(ctx context.Context, id peer.ID, state State) err
 			continue
 		}
 		err := c.store.AddFrom(ctx, file.Cid, file.Name, id)
+		// A file that is registered already stays as it is: what this node
+		// added itself does not depend on the list of another node.
 		if errors.Is(err, ondemandpin.ErrAlreadyRegistered) {
 			continue
 		}
@@ -169,7 +211,12 @@ func (c *Collaborators) Remove(ctx context.Context, id peer.ID, prune bool) erro
 
 // List returns the nodes this node collaborates with.
 func (c *Collaborators) List(ctx context.Context) ([]peer.ID, error) {
-	names, err := c.names(ctx, collaboratorsKey)
+	return c.ids(ctx, collaboratorsKey)
+}
+
+// ids returns the peer IDs that are stored below parent.
+func (c *Collaborators) ids(ctx context.Context, parent datastore.Key) ([]peer.ID, error) {
+	names, err := c.names(ctx, parent)
 	if err != nil {
 		return nil, err
 	}
