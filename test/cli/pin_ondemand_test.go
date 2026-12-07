@@ -55,6 +55,11 @@ func TestPinOnDemand(t *testing.T) {
 		// --live needs an online node
 		res = node.RunIPFS("pin", "ondemand", "ls", "--live")
 		assert.Equal(t, 1, res.ExitCode())
+
+		// --num-providers belongs to --live
+		res = node.RunIPFS("pin", "ondemand", "ls", "--num-providers=2")
+		assert.Equal(t, 1, res.ExitCode())
+		assert.Contains(t, res.Stderr.String(), "requires --live")
 	})
 
 	t.Run("daemon refuses the default provide strategy", func(t *testing.T) {
@@ -86,5 +91,26 @@ func TestPinOnDemand(t *testing.T) {
 
 		nodes[1].IPFS("pin", "ondemand", "rm", cid)
 		assert.NotContains(t, nodes[1].IPFS("pin", "ls", "--type=recursive").Stdout.String(), cid)
+	})
+
+	t.Run("a live count ends at --num-providers", func(t *testing.T) {
+		t.Parallel()
+		nodes := harness.NewT(t).NewNodes(3).Init()
+		nodes[2].UpdateConfig(enable)
+		nodes.StartDaemons().Connect()
+		defer nodes.StopDaemons()
+
+		content := "provided twice " + time.Now().String()
+		cid := nodes[0].IPFSAddStr(content)
+		require.Equal(t, cid, nodes[1].IPFSAddStr(content))
+		nodes[2].IPFS("pin", "ondemand", "add", cid)
+
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			counted := nodes[2].IPFS("pin", "ondemand", "ls", "--live")
+			assert.Contains(ct, counted.Stdout.String(), "providers=2")
+		}, time.Minute, time.Second)
+
+		limited := nodes[2].IPFS("pin", "ondemand", "ls", "--live", "--num-providers=1")
+		assert.Contains(t, limited.Stdout.String(), "providers=1")
 	})
 }

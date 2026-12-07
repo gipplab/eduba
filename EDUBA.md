@@ -31,6 +31,7 @@ From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was
 - The same CID for the same file on every node. The profile imports with the `unixfs-v1-2025` settings of [IPIP-0499](https://specs.ipfs.tech/ipips/ipip-0499/), where Kubo defaults to `unixfs-v0-2015`.
 - The UI in `core/corehttp/eduba/`, embedded in the binary and served on the RPC port.
 - `ipfs pin ondemand add --name` and `--from`, a display name and the node a file was taken from, stored with the registration.
+- `ipfs pin ondemand ls --live --num-providers`, a live count that ends once it has found that many providers.
 - Visible nodes, see [`Eduba.Visible`](docs/config.md#edubavisible). A visible node publishes the list of its files under its IPNS name, with the alias from [`Eduba.Alias`](docs/config.md#edubaalias). `ipfs eduba nodes` finds visible nodes and `ipfs eduba show <peer ID>` reads what one publishes. The profile makes a node visible.
 - Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`.
 - The launcher `bin/eduba`.

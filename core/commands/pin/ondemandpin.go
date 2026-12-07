@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	onDemandLiveOptionName = "live"
-	onDemandFromOptionName = "from"
-	liveLookupParallelism  = 8
+	onDemandLiveOptionName         = "live"
+	onDemandNumProvidersOptionName = "num-providers"
+	onDemandFromOptionName         = "from"
+	liveLookupParallelism          = 8
 )
 
 var onDemandPinCmd = &cmds.Command{
@@ -228,6 +229,8 @@ var listOnDemandPinCmd = &cmds.Command{
 		ShortDescription: `
 Lists registered CIDs with last check result, provider count, and unpin time.
 Use --live for a fresh DHT provider count (requires content routing).
+With --num-providers a live count ends once it has found that many, which
+is quicker for content that has many providers.
 `,
 	},
 	Arguments: []cmds.Argument{
@@ -235,6 +238,7 @@ Use --live for a fresh DHT provider count (requires content routing).
 	},
 	Options: []cmds.Option{
 		cmds.BoolOption(onDemandLiveOptionName, "l", "Perform live provider lookup."),
+		cmds.IntOption(onDemandNumProvidersOptionName, "n", "With --live, the number of providers to stop at."),
 	},
 	Type: OnDemandLsOutput{},
 	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
@@ -246,6 +250,13 @@ Use --live for a fresh DHT provider count (requires content routing).
 		store := n.OnDemandPinStore
 
 		live, _ := req.Options[onDemandLiveOptionName].(bool)
+		limit, limited := req.Options[onDemandNumProvidersOptionName].(int)
+		if limited && !live {
+			return fmt.Errorf("--num-providers requires --live")
+		}
+		if limited && limit < 1 {
+			return fmt.Errorf("--num-providers must be positive")
+		}
 
 		var replicationMin int
 		if live {
@@ -303,8 +314,14 @@ Use --live for a fresh DHT provider count (requires content routing).
 				g.Go(func() error {
 					lookupCtx, cancel := context.WithTimeout(gctx, ondemandpin.CheckTimeout)
 					defer cancel()
-					count, ok := ondemandpin.CountProvidersLive(lookupCtx, n.Routing, n.Identity, c, replicationMin)
-					liveResults[i] = liveResult{count: count, ok: ok}
+					var found liveResult
+					if limited {
+						// the lookup is cancelled at the limit, which is no failure
+						found.count, found.ok = ondemandpin.CountProviders(lookupCtx, n.Routing, n.Identity, c, min(replicationMin, limit), limit-1, true)
+					} else {
+						found.count, found.ok = ondemandpin.CountProvidersLive(lookupCtx, n.Routing, n.Identity, c, replicationMin)
+					}
+					liveResults[i] = found
 					return nil
 				})
 			}

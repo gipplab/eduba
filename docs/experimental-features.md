@@ -686,9 +686,11 @@ ipfs config --json OnDemandPinning.DryRun true
 # Register a CID for on-demand monitoring
 ipfs pin ondemand add QmExample
 
-# List registered CIDs (last check + unpin time; --live needs content routing)
+# List registered CIDs (last check + unpin time; --live needs content routing,
+# --num-providers ends a live count once that many are found)
 ipfs pin ondemand ls
 ipfs pin ondemand ls --live
+ipfs pin ondemand ls --live --num-providers=6
 
 # Remove a CID from on-demand monitoring (also unpins if checker had pinned it)
 ipfs pin ondemand rm QmExample
