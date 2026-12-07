@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ipfs/go-cid"
@@ -378,24 +379,42 @@ func TestCountProvidersEarlyExit(t *testing.T) {
 }
 
 func TestCheckerSkipsWhenProviderCountUnknown(t *testing.T) {
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		store := NewStore(dssync.MutexWrap(datastore.NewMapDatastore()))
+		p := newMockPins()
+		checker := NewChecker(store, p, nil, blockingRouting{}, &mockProvider{}, peer.ID("self"), config.OnDemandPinning{})
+		checker.now = newFakeClock().Now
+
+		c := testCID(t, "hung-lookup")
+		require.NoError(t, store.Add(ctx, c))
+
+		// the lookup hangs until CheckTimeout ends it
+		checker.checkRecord(ctx, mustGet(t, store, c), false)
+
+		assert.False(t, p.isPinned(c))
+		rec := mustGet(t, store, c)
+		assert.Equal(t, 1, rec.FailureCount)
+		assert.False(t, rec.NextCheckAt.IsZero())
+		assert.Equal(t, "lookup-unknown", rec.LastResult)
+	})
+}
+
+// A check that the shutdown of the node cuts short is not a failed check.
+func TestCheckerShutdownIsNotAFailure(t *testing.T) {
 	store := NewStore(dssync.MutexWrap(datastore.NewMapDatastore()))
-	p := newMockPins()
-	checker := NewChecker(store, p, nil, blockingRouting{}, &mockProvider{}, peer.ID("self"), config.OnDemandPinning{})
+	checker := NewChecker(store, newMockPins(), nil, blockingRouting{}, &mockProvider{}, peer.ID("self"), config.OnDemandPinning{})
 	checker.now = newFakeClock().Now
 
-	c := testCID(t, "hung-lookup")
-	require.NoError(t, store.Add(ctx, c))
+	c := testCID(t, "shutdown")
+	require.NoError(t, store.Add(t.Context(), c))
+	registered := mustGet(t, store, c)
 
-	checkCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
-	defer cancel()
-	checker.checkRecord(checkCtx, mustGet(t, store, c), false)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	checker.checkRecord(ctx, mustGet(t, store, c), false)
 
-	assert.False(t, p.isPinned(c))
-	rec := mustGet(t, store, c)
-	assert.Equal(t, 1, rec.FailureCount)
-	assert.False(t, rec.NextCheckAt.IsZero())
-	assert.Equal(t, "lookup-unknown", rec.LastResult)
+	assert.Equal(t, registered, mustGet(t, store, c))
 }
 
 type failPinOnce struct {

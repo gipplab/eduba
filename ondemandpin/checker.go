@@ -401,6 +401,11 @@ func (c *Checker) finishOK(ctx context.Context, rec *Record, outcome string) {
 }
 
 func (c *Checker) recordFailure(ctx context.Context, rec *Record, cause error) {
+	// A check that the shutdown of the node cut short says nothing about the
+	// content. The record stays as it is, and is due again after the restart.
+	if ctx.Err() != nil {
+		return
+	}
 	rec.LastCheckedAt = c.now()
 	if rec.LastResult == "" {
 		rec.LastResult = "error"
