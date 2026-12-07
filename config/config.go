@@ -46,6 +46,7 @@ type Config struct {
 	Version       Version
 
 	OnDemandPinning OnDemandPinning
+	Eduba           Eduba
 
 	Internal Internal // experimental/unstable options
 

@@ -1,0 +1,116 @@
+// Package eduba publishes which files a node replicates and reads what other
+// nodes publish.
+//
+// A visible node publishes a State under its IPNS name and pins the marker
+// file. Other nodes find it among the providers of the marker and read its
+// state by its peer ID.
+package eduba
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/ipfs/boxo/files"
+	"github.com/ipfs/boxo/ipld/merkledag"
+	"github.com/ipfs/boxo/ipns"
+	"github.com/ipfs/go-cid"
+	coreiface "github.com/ipfs/kubo/core/coreiface"
+	"github.com/ipfs/kubo/core/coreiface/options"
+	"github.com/ipfs/kubo/ondemandpin"
+	"github.com/libp2p/go-libp2p/core/peer"
+)
+
+const (
+	stateVersion = 1
+
+	// maxStateSize bounds how much is read of what another node publishes.
+	maxStateSize = 8 << 20
+
+	// maxAliasLength is counted in characters.
+	maxAliasLength = 64
+
+	marker = "Eduba nodes pin this file to find each other.\n"
+)
+
+// MarkerCid is the CID of the file that every visible node pins.
+var MarkerCid = merkledag.NewRawNode([]byte(marker)).Cid()
+
+// ErrVersion is returned for a state that this version cannot read.
+var ErrVersion = errors.New("state has an unknown version")
+
+// State is what a visible node publishes under its IPNS name.
+type State struct {
+	Version int
+	Name    string `json:",omitempty"` // the alias the node gave itself
+	Files   []File
+}
+
+// File is a CID that the node has registered for on-demand pinning.
+type File struct {
+	Cid  cid.Cid
+	Name string  `json:",omitempty"`
+	From peer.ID `json:",omitempty"` // empty for a file the node added itself
+}
+
+// NewState lists the records in a fixed order, so that the same registrations
+// always give the same state.
+func NewState(alias string, records []ondemandpin.Record) State {
+	listed := make([]File, 0, len(records))
+	for _, rec := range records {
+		listed = append(listed, File{Cid: rec.Cid, Name: rec.Name, From: rec.From})
+	}
+	slices.SortFunc(listed, func(a, b File) int {
+		return strings.Compare(a.Cid.KeyString(), b.Cid.KeyString())
+	})
+	return State{Version: stateVersion, Name: trimAlias(alias), Files: listed}
+}
+
+func trimAlias(alias string) string {
+	alias = strings.TrimSpace(alias)
+	if chars := []rune(alias); len(chars) > maxAliasLength {
+		return string(chars[:maxAliasLength])
+	}
+	return alias
+}
+
+// Read fetches the state that the node id publishes.
+func Read(ctx context.Context, api coreiface.CoreAPI, id peer.ID, opts ...options.NameResolveOption) (State, error) {
+	p, err := api.Name().Resolve(ctx, ipns.NameFromPeer(id).AsPath().String(), opts...)
+	if err != nil {
+		return State{}, fmt.Errorf("resolving the name of %s: %w", id, err)
+	}
+	node, err := api.Unixfs().Get(ctx, p)
+	if err != nil {
+		return State{}, fmt.Errorf("fetching the state of %s: %w", id, err)
+	}
+	defer node.Close()
+
+	file, ok := node.(files.File)
+	if !ok {
+		return State{}, fmt.Errorf("%s publishes something else under its name", id)
+	}
+	return decode(file)
+}
+
+// decode reads a state that another node wrote.
+func decode(r io.Reader) (State, error) {
+	var state State
+	if err := json.NewDecoder(io.LimitReader(r, maxStateSize)).Decode(&state); err != nil {
+		return State{}, fmt.Errorf("decoding state: %w", err)
+	}
+	if state.Version != stateVersion {
+		return State{}, fmt.Errorf("%w: %d", ErrVersion, state.Version)
+	}
+	for _, file := range state.Files {
+		if !file.Cid.Defined() {
+			return State{}, errors.New("state lists a file without a CID")
+		}
+	}
+	state.Name = trimAlias(state.Name)
+	return state, nil
+}

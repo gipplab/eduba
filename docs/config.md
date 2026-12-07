@@ -58,6 +58,10 @@ config file at runtime.
     - [`Discovery.MDNS`](#discoverymdns)
       - [`Discovery.MDNS.Enabled`](#discoverymdnsenabled)
       - [`Discovery.MDNS.Interval`](#discoverymdnsinterval)
+  - [`Eduba`](#eduba)
+    - [`Eduba.Visible`](#edubavisible)
+    - [`Eduba.Alias`](#edubaalias)
+    - [`Eduba.ShareGateway`](#edubasharegateway)
   - [`Experimental`](#experimental)
     - [`Experimental.Libp2pStreamMounting`](#experimentallibp2pstreammounting)
     - [`Experimental.OnDemandPinningEnabled`](#experimentalondemandpinningenabled)
@@ -1276,6 +1280,59 @@ Type: `bool`
 
 **REMOVED:**  this is not configurable anymore
 in the [new mDNS implementation](https://github.com/libp2p/zeroconf#readme).
+
+## `Eduba`
+
+Options for [Eduba](../EDUBA.md), which shows other nodes what this node replicates.
+
+### `Eduba.Visible`
+
+When `true`, the node tells the network which files it replicates:
+
+- It publishes the list of its [on-demand pins](#ondemandpinning), with their names and the node each was taken from, under its own [IPNS](https://docs.ipfs.tech/concepts/ipns/) name. Anyone who knows the peer ID can read the list with `ipfs eduba show <peer ID>`, and anyone who has a CID from it can fetch that file.
+- It pins a small marker file, the same on every node. The providers of that file are the visible nodes, which is how `ipfs eduba nodes` finds them.
+
+The list uses the IPNS name of the node's own key. A node that already publishes something else under that name loses it once this option is on.
+
+A list that was published cannot be taken back. When the option is set to `false` again, the node replaces the list with an empty one and unpins the marker. Its announcement of the marker expires from the DHT within 48 hours. Copies of the earlier list that others fetched stay with them.
+
+The option is read every few seconds, so a change applies without a restart:
+
+```console
+$ ipfs config --json Eduba.Visible false
+```
+
+Default: `false`. The [`eduba` profile](#eduba-profile) sets it to `true`.
+
+Type: `flag`
+
+### `Eduba.Alias`
+
+The name that other nodes show for this node, in place of its peer ID alone. It is published with the list of files while [`Eduba.Visible`](#edubavisible) is set, and a change applies within seconds.
+
+A node picks its alias itself and nothing keeps two nodes from picking the same one, so the peer ID is what identifies a node. The alias is cut to 64 characters.
+
+Default: empty
+
+Type: `string`
+
+### `Eduba.ShareGateway`
+
+The host of the public [subdomain gateway](https://specs.ipfs.tech/http-gateways/subdomain-gateway/) that links copied in the Eduba UI go through, such as `inbrowser.link` or `dweb.link`. A copied link then reads `https://<CID>.ipfs.<host>` and opens in any browser, also where no IPFS node runs.
+
+The node itself never contacts this host. The option only decides what the "Copy link" button writes, and whoever opens such a link fetches the file through that gateway. A CID that does not fit into a host name, such as a CIDv0, is linked as `https://<host>/ipfs/<CID>`, which a subdomain gateway redirects.
+
+Set it to an empty string to copy `ipfs://` links, which need an IPFS-aware browser or a local node:
+
+```console
+$ ipfs config Eduba.ShareGateway ""
+```
+
+Default: empty. The [`eduba` profile](#eduba-profile) sets it to `inbrowser.link`, the [Service Worker Gateway](https://github.com/ipfs/service-worker-gateway), which fetches and verifies the content in the visitor's browser.
+
+A browser reaches only nodes that are reachable from the internet over a transport it speaks. A file that is held only by nodes behind a router does not open through such a gateway until a reachable node holds it too.
+
+Type: `string`
 
 ## `Experimental`
 
@@ -4802,6 +4859,8 @@ Sets up a node for [Eduba](../EDUBA.md).
 - [`Provide.Strategy`](#providestrategy) set to `pinned`, so that provider counts match the copies of a CID.
 - [`OnDemandPinning.ReplicationTargetMin`](#ondemandpinningreplicationtargetmin) and [`OnDemandPinning.ReplicationTargetMax`](#ondemandpinningreplicationtargetmax) set to `3`: the node's own copy and 3 others.
 - [`Import.*`](#import) set as in the [`unixfs-v1-2025` profile](#unixfs-v1-2025-profile), so that every node gives the same file the same CID. Provider counts are per CID: nodes that import the same file with different settings do not see each other's copies.
+- [`Eduba.Visible`](#edubavisible) set to `true`: the node publishes the list of its files and other nodes can find it. Whoever has a CID from that list can fetch the file, so only add files that everyone may read, or set the option to `false`.
+- [`Eduba.ShareGateway`](#edubasharegateway) set to `inbrowser.link`, so that links copied in the UI open in any browser.
 
 ### `announce-off` profile
 

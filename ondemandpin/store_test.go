@@ -7,6 +7,7 @@ import (
 	"github.com/ipfs/go-cid"
 	"github.com/ipfs/go-datastore"
 	dssync "github.com/ipfs/go-datastore/sync"
+	"github.com/libp2p/go-libp2p/core/test"
 	mh "github.com/multiformats/go-multihash"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,17 +43,19 @@ func TestStoreRoundTrip(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotRegistered)
 }
 
-// AddNamed keeps the display name.
-func TestStoreAddNamed(t *testing.T) {
+// AddFrom keeps the display name and the node the CID was taken from.
+func TestStoreAddFrom(t *testing.T) {
 	ctx := t.Context()
 	s := newTestStore(t)
 	c := testCID(t, "named")
+	from := test.RandPeerIDFatal(t)
 
-	require.NoError(t, s.AddNamed(ctx, c, "notes.txt"))
+	require.NoError(t, s.AddFrom(ctx, c, "notes.txt", from))
 
 	rec, err := s.Get(ctx, c)
 	require.NoError(t, err)
 	assert.Equal(t, "notes.txt", rec.Name)
+	assert.Equal(t, from, rec.From)
 }
 
 // Get on a CID that was never registered returns ErrNotRegistered.

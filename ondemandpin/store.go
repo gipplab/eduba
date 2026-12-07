@@ -12,6 +12,7 @@ import (
 	"github.com/ipfs/go-cid"
 	"github.com/ipfs/go-datastore"
 	"github.com/ipfs/go-datastore/query"
+	"github.com/libp2p/go-libp2p/core/peer"
 )
 
 var (
@@ -24,6 +25,7 @@ const dsPrefix = "/ondemand-pins/"
 type Record struct {
 	Cid               cid.Cid   `json:"Cid"`
 	Name              string    `json:"Name,omitempty"`
+	From              peer.ID   `json:"From,omitempty"` // the node the CID was taken from
 	LastAboveTarget   time.Time `json:"LastAboveTarget"`
 	UnpinAt           time.Time `json:"UnpinAt"` // grace deadline (includes distance delay and jitter)
 	FailureCount      int       `json:"FailureCount,omitempty"`
@@ -49,11 +51,12 @@ func dsKey(c cid.Cid) datastore.Key {
 }
 
 func (s *Store) Add(ctx context.Context, c cid.Cid) error {
-	return s.AddNamed(ctx, c, "")
+	return s.AddFrom(ctx, c, "", "")
 }
 
-// AddNamed is like Add and stores a display name with the record.
-func (s *Store) AddNamed(ctx context.Context, c cid.Cid, name string) error {
+// AddFrom is like Add and stores a display name and the node the CID was
+// taken from with the record. Both may be empty.
+func (s *Store) AddFrom(ctx context.Context, c cid.Cid, name string, from peer.ID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -68,6 +71,7 @@ func (s *Store) AddNamed(ctx context.Context, c cid.Cid, name string) error {
 	rec := Record{
 		Cid:       c,
 		Name:      name,
+		From:      from,
 		CreatedAt: s.now(),
 	}
 

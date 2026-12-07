@@ -11,11 +11,13 @@ import (
 	cmdenv "github.com/ipfs/kubo/core/commands/cmdenv"
 	"github.com/ipfs/kubo/core/commands/cmdutils"
 	"github.com/ipfs/kubo/ondemandpin"
+	"github.com/libp2p/go-libp2p/core/peer"
 	"golang.org/x/sync/errgroup"
 )
 
 const (
 	onDemandLiveOptionName = "live"
+	onDemandFromOptionName = "from"
 	liveLookupParallelism  = 8
 )
 
@@ -55,6 +57,7 @@ var addOnDemandPinCmd = &cmds.Command{
 	},
 	Options: []cmds.Option{
 		cmds.StringOption(pinNameOptionName, "n", "An optional name shown in listings."),
+		cmds.StringOption(onDemandFromOptionName, "Peer ID of the node the CID(s) were taken from."),
 	},
 	Type: OnDemandPinOutput{},
 	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
@@ -78,6 +81,13 @@ var addOnDemandPinCmd = &cmds.Command{
 			return err
 		}
 
+		var from peer.ID
+		if s, _ := req.Options[onDemandFromOptionName].(string); s != "" {
+			if from, err = peer.Decode(s); err != nil {
+				return fmt.Errorf("invalid peer ID %q: %w", s, err)
+			}
+		}
+
 		api, err := cmdenv.GetApi(env, req)
 		if err != nil {
 			return err
@@ -95,7 +105,7 @@ var addOnDemandPinCmd = &cmds.Command{
 			}
 			c := rp.RootCid()
 
-			if err := store.AddNamed(req.Context, c, name); err != nil {
+			if err := store.AddFrom(req.Context, c, name, from); err != nil {
 				return err
 			}
 
@@ -197,6 +207,7 @@ Works when on-demand pinning is disabled, to clear old registrations.
 type OnDemandLsOutput struct {
 	Cid               string `json:"Cid"`
 	Name              string `json:"Name,omitempty"`
+	From              string `json:"From,omitempty"`
 	HasOnDemandPin    bool   `json:"HasOnDemandPin"`
 	Providers         *int   `json:"Providers,omitempty"` // live lookup only
 	ProvidersUnknown  bool   `json:"ProvidersUnknown,omitempty"`
@@ -310,6 +321,7 @@ Use --live for a fresh DHT provider count (requires content routing).
 			out := OnDemandLsOutput{
 				Cid:            rec.Cid.String(),
 				Name:           rec.Name,
+				From:           rec.From.String(),
 				HasOnDemandPin: hasOnDemandPin,
 				LastResult:     rec.LastResult,
 				FailureCount:   rec.FailureCount,
@@ -355,6 +367,9 @@ Use --live for a fresh DHT provider count (requires content routing).
 			fmt.Fprintf(w, "%s  %s", out.Cid, pinState)
 			if out.Name != "" {
 				fmt.Fprintf(w, "  name=%q", out.Name)
+			}
+			if out.From != "" {
+				fmt.Fprintf(w, "  from=%s", out.From)
 			}
 			if out.Providers != nil {
 				fmt.Fprintf(w, "  providers=%d", *out.Providers)

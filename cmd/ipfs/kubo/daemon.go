@@ -698,6 +698,10 @@ take effect.
 	// start MFS pinning thread
 	startPinMFS(cctx, daemonConfigPollInterval, &ipfsPinMFSNode{node})
 
+	if err := startEduba(cctx, node); err != nil {
+		return err
+	}
+
 	// The daemon is *finally* ready.
 	fmt.Printf("Daemon is ready\n")
 	notifyReady()
