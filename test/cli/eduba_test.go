@@ -117,3 +117,116 @@ func TestEdubaVisible(t *testing.T) {
 		}, time.Minute, time.Second)
 	})
 }
+
+func TestEdubaCollaboration(t *testing.T) {
+	t.Parallel()
+
+	// Two connected nodes. The first one has a file, and more if prepare
+	// registers them: what is there before the daemon starts is in the
+	// first list it publishes.
+	start := func(t *testing.T, prepare func(first, second *harness.Node)) (first, second *harness.Node, cid string) {
+		nodes := harness.NewT(t).NewNodes(2).Init("--profile=test,eduba")
+		cid = edubaRegister(nodes[0], "replicated in "+t.Name(), "notes.txt")
+		if prepare != nil {
+			prepare(nodes[0], nodes[1])
+		}
+		nodes.StartDaemons().Connect()
+		t.Cleanup(func() { nodes.StopDaemons() })
+		return nodes[0], nodes[1], cid
+	}
+	registered := func(node *harness.Node) string {
+		return node.IPFS("pin", "ondemand", "ls").Stdout.String()
+	}
+	// The daemon reads a collaborator's list every few minutes. Adding the
+	// collaborator again reads it at once.
+	follow := func(t *testing.T, node, other *harness.Node, check func(ct *assert.CollectT, registered string)) {
+		t.Helper()
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			added := node.RunIPFS("eduba", "collab", "add", other.PeerID().String())
+			if assert.Equal(ct, 0, added.ExitCode(), added.Stderr.String()) {
+				check(ct, node.RunIPFS("pin", "ondemand", "ls").Stdout.String())
+			}
+		}, time.Minute, time.Second)
+	}
+
+	t.Run("the files of a collaborator are replicated, also later changes", func(t *testing.T) {
+		t.Parallel()
+		first, second, cid := start(t, nil)
+		follow(t, second, first, func(ct *assert.CollectT, registered string) {
+			assert.Contains(ct, registered, cid)
+			assert.Contains(ct, registered, "from="+first.PeerID().String())
+		})
+		assert.Equal(t, first.PeerID().String(), second.IPFS("eduba", "collab", "ls").Stdout.Trimmed())
+
+		later := edubaRegister(first, "added later in "+t.Name(), "later.txt")
+		follow(t, second, first, func(ct *assert.CollectT, registered string) {
+			assert.Contains(ct, registered, later)
+		})
+
+		first.IPFS("pin", "ondemand", "rm", cid)
+		follow(t, second, first, func(ct *assert.CollectT, registered string) {
+			assert.NotContains(ct, registered, cid)
+			assert.Contains(ct, registered, later)
+		})
+	})
+
+	t.Run("what a collaborator took from a third node is left out", func(t *testing.T) {
+		t.Parallel()
+		var passed string
+		first, second, cid := start(t, func(first, second *harness.Node) {
+			passed = edubaRegister(first, "passed on in "+t.Name(), "passed.txt", "--from", second.PeerID().String())
+		})
+		follow(t, second, first, func(ct *assert.CollectT, registered string) {
+			assert.Contains(ct, registered, cid)
+			assert.NotContains(ct, registered, passed)
+		})
+		assert.Contains(t, second.IPFS("eduba", "show", first.PeerID().String()).Stdout.String(), passed)
+	})
+
+	t.Run("a blocked file stays out until it is unblocked", func(t *testing.T) {
+		t.Parallel()
+		first, second, cid := start(t, nil)
+		follow(t, second, first, func(ct *assert.CollectT, registered string) {
+			assert.Contains(ct, registered, cid)
+		})
+
+		second.IPFS("eduba", "block", "add", cid)
+		assert.NotContains(t, registered(second), cid)
+		assert.Equal(t, cid, second.IPFS("eduba", "block", "ls").Stdout.Trimmed())
+		second.IPFS("eduba", "collab", "add", first.PeerID().String())
+		assert.NotContains(t, registered(second), cid)
+
+		second.IPFS("eduba", "block", "rm", cid)
+		second.IPFS("eduba", "collab", "add", first.PeerID().String())
+		assert.Contains(t, registered(second), cid)
+	})
+
+	t.Run("ending a collaboration keeps the files or removes them", func(t *testing.T) {
+		t.Parallel()
+		first, second, cid := start(t, nil)
+		id := first.PeerID().String()
+		follow(t, second, first, func(ct *assert.CollectT, registered string) {
+			assert.Contains(ct, registered, cid)
+		})
+
+		second.IPFS("eduba", "collab", "rm", id)
+		assert.Empty(t, second.IPFS("eduba", "collab", "ls").Stdout.Trimmed())
+		assert.Contains(t, registered(second), cid)
+
+		second.IPFS("eduba", "collab", "add", id)
+		second.IPFS("eduba", "collab", "rm", "--prune", id)
+		assert.NotContains(t, registered(second), cid)
+
+		assert.NotEqual(t, 0, second.RunIPFS("eduba", "collab", "rm", id).ExitCode())
+	})
+
+	t.Run("a node does not collaborate with itself", func(t *testing.T) {
+		t.Parallel()
+		node := harness.NewT(t).NewNode().Init("--profile=test,eduba").StartDaemon("--offline")
+		defer node.StopDaemon()
+
+		res := node.RunIPFS("eduba", "collab", "add", node.PeerID().String())
+		assert.NotEqual(t, 0, res.ExitCode())
+		assert.Contains(t, res.Stderr.String(), "cannot collaborate with itself")
+	})
+}

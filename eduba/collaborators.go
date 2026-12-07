@@ -1,0 +1,269 @@
+package eduba
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/ipfs/boxo/path"
+	pin "github.com/ipfs/boxo/pinning/pinner"
+	"github.com/ipfs/go-cid"
+	"github.com/ipfs/go-datastore"
+	"github.com/ipfs/go-datastore/query"
+	coreiface "github.com/ipfs/kubo/core/coreiface"
+	"github.com/ipfs/kubo/core/coreiface/options"
+	"github.com/ipfs/kubo/ondemandpin"
+	"github.com/libp2p/go-libp2p/core/peer"
+)
+
+const (
+	followInterval = 5 * time.Minute
+
+	// followTimeout bounds the reading of one collaborator, which may be offline.
+	followTimeout = 2 * time.Minute
+)
+
+var (
+	collaboratorsKey = datastore.NewKey("/eduba/collaborators")
+	blockedKey       = datastore.NewKey("/eduba/blocked")
+)
+
+var (
+	ErrNotCollaborating = errors.New("not collaborating with this node")
+	ErrSelf             = errors.New("a node cannot collaborate with itself")
+)
+
+// Collaborators replicates what the nodes this node collaborates with
+// publish, now and whenever they change it.
+//
+// It keeps no state of its own besides the datastore, so the daemon and the
+// commands each use their own.
+type Collaborators struct {
+	api     coreiface.CoreAPI
+	pins    pin.Pinner
+	store   *ondemandpin.Store
+	ds      datastore.Datastore
+	checker *ondemandpin.Checker // nil while on-demand pinning is disabled
+}
+
+func NewCollaborators(api coreiface.CoreAPI, pins pin.Pinner, store *ondemandpin.Store, ds datastore.Datastore, checker *ondemandpin.Checker) *Collaborators {
+	return &Collaborators{api: api, pins: pins, store: store, ds: ds, checker: checker}
+}
+
+// Run follows the collaborators until ctx is done.
+func (c *Collaborators) Run(ctx context.Context) {
+	ticker := time.NewTicker(followInterval)
+	defer ticker.Stop()
+	for {
+		c.follow(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (c *Collaborators) follow(ctx context.Context) {
+	ids, err := c.List(ctx)
+	if err != nil {
+		log.Warnw("listing collaborators", "error", err)
+		return
+	}
+	for _, id := range ids {
+		state, err := c.read(ctx, id)
+		if err == nil {
+			err = c.mirror(ctx, id, state)
+		}
+		// a collaborator that is offline is the case this node is there for
+		if err != nil && ctx.Err() == nil {
+			log.Infow("collaborator not followed, keeping its files", "peer", id, "error", err)
+		}
+	}
+}
+
+// read fetches what id publishes right now. The name cache would hide a
+// change for as long as the record allows.
+func (c *Collaborators) read(ctx context.Context, id peer.ID) (State, error) {
+	ctx, cancel := context.WithTimeout(ctx, followTimeout)
+	defer cancel()
+	return Read(ctx, c.api, id, options.Name.Cache(false))
+}
+
+// Add starts collaborating with id and replicates what it publishes. For a
+// node that is a collaborator already it brings the registrations up to date.
+func (c *Collaborators) Add(ctx context.Context, id peer.ID) error {
+	self, err := c.api.Key().Self(ctx)
+	if err != nil {
+		return err
+	}
+	if self.ID() == id {
+		return ErrSelf
+	}
+
+	// a node that cannot be read is not added
+	state, err := c.read(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := c.ds.Put(ctx, collaboratorsKey.ChildString(id.String()), nil); err != nil {
+		return err
+	}
+	return c.mirror(ctx, id, state)
+}
+
+// mirror brings the registrations taken from id in line with what id publishes.
+func (c *Collaborators) mirror(ctx context.Context, id peer.ID, state State) error {
+	blocked, err := c.Blocked(ctx)
+	if err != nil {
+		return err
+	}
+
+	listed := make(map[cid.Cid]struct{}, len(state.Files))
+	for _, file := range state.Files {
+		listed[file.Cid] = struct{}{}
+		// Trust is not passed on: what id took from others is left out.
+		if file.From != "" || slices.Contains(blocked, file.Cid) {
+			continue
+		}
+		err := c.store.AddFrom(ctx, file.Cid, file.Name, id)
+		if errors.Is(err, ondemandpin.ErrAlreadyRegistered) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if c.checker != nil {
+			c.checker.Enqueue(file.Cid)
+		}
+	}
+
+	// what id no longer publishes is let go
+	return c.dropFrom(ctx, id, func(rec ondemandpin.Record) bool {
+		_, ok := listed[rec.Cid]
+		return !ok
+	})
+}
+
+// Remove ends the collaboration with id. With prune it also removes every
+// file that was taken from id.
+func (c *Collaborators) Remove(ctx context.Context, id peer.ID, prune bool) error {
+	key := collaboratorsKey.ChildString(id.String())
+	has, err := c.ds.Has(ctx, key)
+	if err != nil {
+		return err
+	}
+	if !has {
+		return fmt.Errorf("%s: %w", id, ErrNotCollaborating)
+	}
+	if err := c.ds.Delete(ctx, key); err != nil {
+		return err
+	}
+	if !prune {
+		return nil
+	}
+	return c.dropFrom(ctx, id, func(ondemandpin.Record) bool { return true })
+}
+
+// List returns the nodes this node collaborates with.
+func (c *Collaborators) List(ctx context.Context) ([]peer.ID, error) {
+	names, err := c.names(ctx, collaboratorsKey)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]peer.ID, 0, len(names))
+	for _, name := range names {
+		id, err := peer.Decode(name)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+// Block removes the registration of target and keeps collaborations from
+// bringing it back.
+func (c *Collaborators) Block(ctx context.Context, target cid.Cid) error {
+	if err := c.ds.Put(ctx, blockedKey.ChildString(target.String()), nil); err != nil {
+		return err
+	}
+	err := c.drop(ctx, target)
+	if errors.Is(err, ondemandpin.ErrNotRegistered) {
+		return nil
+	}
+	return err
+}
+
+// Unblock lets collaborations register target again.
+func (c *Collaborators) Unblock(ctx context.Context, target cid.Cid) error {
+	return c.ds.Delete(ctx, blockedKey.ChildString(target.String()))
+}
+
+// Blocked returns the CIDs that collaborations leave out.
+func (c *Collaborators) Blocked(ctx context.Context) ([]cid.Cid, error) {
+	names, err := c.names(ctx, blockedKey)
+	if err != nil {
+		return nil, err
+	}
+	blocked := make([]cid.Cid, 0, len(names))
+	for _, name := range names {
+		target, err := cid.Decode(name)
+		if err != nil {
+			return nil, err
+		}
+		blocked = append(blocked, target)
+	}
+	return blocked, nil
+}
+
+// dropFrom removes the registrations taken from id that gone reports.
+func (c *Collaborators) dropFrom(ctx context.Context, id peer.ID, gone func(ondemandpin.Record) bool) error {
+	records, err := c.store.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, rec := range records {
+		if rec.From != id || !gone(rec) {
+			continue
+		}
+		if err := c.drop(ctx, rec.Cid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// drop removes a registration and the copy the checker pinned for it, as
+// "ipfs pin ondemand rm" does.
+func (c *Collaborators) drop(ctx context.Context, target cid.Cid) error {
+	held, err := ondemandpin.PinHasName(ctx, c.pins, target, ondemandpin.OnDemandPinName)
+	if err != nil {
+		return err
+	}
+	if held {
+		if err := c.api.Pin().Rm(ctx, path.FromCid(target)); err != nil {
+			return err
+		}
+	}
+	return c.store.Remove(ctx, target)
+}
+
+// names returns the last part of every key below parent.
+func (c *Collaborators) names(ctx context.Context, parent datastore.Key) ([]string, error) {
+	results, err := c.ds.Query(ctx, query.Query{Prefix: parent.String(), KeysOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	entries, err := results.Rest()
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, datastore.RawKey(entry.Key).BaseNamespace())
+	}
+	return names, nil
+}

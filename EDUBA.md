@@ -32,6 +32,7 @@ From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was
 - The UI in `core/corehttp/eduba/`, embedded in the binary and served on the RPC port.
 - `ipfs pin ondemand add --name` and `--from`, a display name and the node a file was taken from, stored with the registration.
 - Visible nodes, see [`Eduba.Visible`](docs/config.md#edubavisible). A visible node publishes the list of its files under its IPNS name, with the alias from [`Eduba.Alias`](docs/config.md#edubaalias). `ipfs eduba nodes` finds visible nodes and `ipfs eduba show <peer ID>` reads what one publishes. The profile makes a node visible.
+- Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`.
 - The launcher `bin/eduba`.
 
 ## How the UI maps to the node
@@ -57,3 +58,29 @@ $ ipfs config --json Eduba.Visible false
 The node then replaces its list with an empty one. What others read before stays with them.
 
 A repository that was set up for Eduba before nodes became visible stays invisible until the profile is applied again or the option is set to `true`.
+
+## Collaborating
+
+Collaborating with a node is a matter of trust, so decide it with care.
+This node registers every file the other node adds, now and later, without asking again: it fetches, stores and announces a file before anyone here has seen it.
+Nothing is replicated this way until a collaboration is started, and there is none by default.
+
+```console
+$ ipfs eduba collab add <peer ID>
+$ ipfs eduba collab ls
+```
+
+- The list of a collaborator is read every 5 minutes. A file it no longer lists is let go here too.
+- Files that the collaborator took from third nodes are left out. Trusting a node does not extend to the nodes it trusts.
+- A node that cannot be reached keeps its place, and its files stay registered. That is the case collaboration is there for.
+
+A single file is kept out with `ipfs eduba block add <CID>`, which also removes it here. `ipfs eduba block rm` lets it in again.
+
+Ending a collaboration keeps the files that were taken from the node, or removes them:
+
+```console
+$ ipfs eduba collab rm <peer ID>
+$ ipfs eduba collab rm --prune <peer ID>
+```
+
+Removing a file unpins it and stops this node from announcing it. The data leaves the disk with the next garbage collection, `ipfs repo gc`. What this node announced before stays in the DHT for up to 48 hours, and the list it published was readable by anyone in the meantime.
