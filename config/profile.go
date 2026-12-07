@@ -392,6 +392,20 @@ fetching may be degraded.
 			return nil
 		},
 	},
+	"eduba": {
+		Description: `Enables on-demand pinning with a target of 3 other
+providers and announces only pinned content, so that provider counts
+match the copies of a CID. Imports with the unixfs-v1-2025 settings,
+so that every node gives the same file the same CID.
+`,
+		Transform: func(c *Config) error {
+			c.Experimental.OnDemandPinningEnabled = true
+			c.Provide.Strategy = NewOptionalString("pinned")
+			c.OnDemandPinning.ReplicationTargetMin = *NewOptionalInteger(3)
+			c.OnDemandPinning.ReplicationTargetMax = *NewOptionalInteger(3)
+			return applyUnixFSv12025(c)
+		},
+	},
 	"announce-off": {
 		Description: `Disables Provide system (announcing to Amino DHT).
 

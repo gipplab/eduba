@@ -23,6 +23,7 @@ const dsPrefix = "/ondemand-pins/"
 
 type Record struct {
 	Cid               cid.Cid   `json:"Cid"`
+	Name              string    `json:"Name,omitempty"`
 	LastAboveTarget   time.Time `json:"LastAboveTarget"`
 	UnpinAt           time.Time `json:"UnpinAt"` // grace deadline (includes distance delay and jitter)
 	FailureCount      int       `json:"FailureCount,omitempty"`
@@ -48,6 +49,11 @@ func dsKey(c cid.Cid) datastore.Key {
 }
 
 func (s *Store) Add(ctx context.Context, c cid.Cid) error {
+	return s.AddNamed(ctx, c, "")
+}
+
+// AddNamed is like Add and stores a display name with the record.
+func (s *Store) AddNamed(ctx context.Context, c cid.Cid, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -61,6 +67,7 @@ func (s *Store) Add(ctx context.Context, c cid.Cid) error {
 
 	rec := Record{
 		Cid:       c,
+		Name:      name,
 		CreatedAt: s.now(),
 	}
 

@@ -236,6 +236,7 @@ func (c *Checker) checkRecord(ctx context.Context, rec *Record, immediate bool) 
 	}
 	log.Debugw("provider count", "cid", rec.Cid, "count", count, "min", c.replicationMin, "max", c.replicationMax, "hasOnDemandPin", own.HasOnDemandPin)
 
+	rec.LastProviderCount = count
 	switch {
 	case count < c.replicationMin:
 		if err := c.handleUnderReplicated(ctx, lookupCtx, rec, count, own); err != nil {
@@ -252,7 +253,6 @@ func (c *Checker) checkRecord(ctx context.Context, rec *Record, immediate bool) 
 		rec.UnpinAt = time.Time{}
 		rec.LastResult = "deadband"
 	}
-	rec.LastProviderCount = count
 	c.finishOK(ctx, rec, rec.LastResult)
 }
 
@@ -321,6 +321,7 @@ func (c *Checker) handleWellReplicated(runCtx, lookupCtx context.Context, rec *R
 	if !ok {
 		return fmt.Errorf("provider lookup did not finish")
 	}
+	rec.LastProviderCount = len(providers)
 	if len(providers) <= c.replicationMax {
 		rec.LastAboveTarget = time.Time{}
 		rec.UnpinAt = time.Time{}
@@ -525,8 +526,8 @@ func CountProviders(ctx context.Context, cr routing.ContentRouting, selfID peer.
 
 // CountProvidersLive is like CountProviders but does not cancel early.
 // Used by `ipfs pin ondemand ls --live`.
-func CountProvidersLive(ctx context.Context, cr routing.ContentRouting, selfID peer.ID, c cid.Cid, min, max int) (count int, ok bool) {
-	ch := cr.FindProvidersAsync(ctx, c, max+2)
+func CountProvidersLive(ctx context.Context, cr routing.ContentRouting, selfID peer.ID, c cid.Cid, min int) (count int, ok bool) {
+	ch := cr.FindProvidersAsync(ctx, c, rankedLookupLimit)
 	seen := make(map[peer.ID]struct{})
 	for pi := range ch {
 		if pi.ID == selfID {

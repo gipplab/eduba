@@ -53,6 +53,9 @@ var addOnDemandPinCmd = &cmds.Command{
 	Arguments: []cmds.Argument{
 		cmds.StringArg("cid", true, true, "CID(s) to register."),
 	},
+	Options: []cmds.Option{
+		cmds.StringOption(pinNameOptionName, "n", "An optional name shown in listings."),
+	},
 	Type: OnDemandPinOutput{},
 	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
 		n, err := cmdenv.GetNode(env)
@@ -69,6 +72,11 @@ var addOnDemandPinCmd = &cmds.Command{
 		}
 
 		store := n.OnDemandPinStore
+
+		name, _ := req.Options[pinNameOptionName].(string)
+		if err := cmdutils.ValidatePinName(name); err != nil {
+			return err
+		}
 
 		api, err := cmdenv.GetApi(env, req)
 		if err != nil {
@@ -87,7 +95,7 @@ var addOnDemandPinCmd = &cmds.Command{
 			}
 			c := rp.RootCid()
 
-			if err := store.Add(req.Context, c); err != nil {
+			if err := store.AddNamed(req.Context, c, name); err != nil {
 				return err
 			}
 
@@ -188,6 +196,7 @@ Works when on-demand pinning is disabled, to clear old registrations.
 
 type OnDemandLsOutput struct {
 	Cid               string `json:"Cid"`
+	Name              string `json:"Name,omitempty"`
 	HasOnDemandPin    bool   `json:"HasOnDemandPin"`
 	Providers         *int   `json:"Providers,omitempty"` // live lookup only
 	ProvidersUnknown  bool   `json:"ProvidersUnknown,omitempty"`
@@ -227,7 +236,7 @@ Use --live for a fresh DHT provider count (requires content routing).
 
 		live, _ := req.Options[onDemandLiveOptionName].(bool)
 
-		var replicationMin, replicationMax int
+		var replicationMin int
 		if live {
 			if !n.IsOnline || n.Routing == nil {
 				return fmt.Errorf("--live requires content routing; none is available")
@@ -240,7 +249,6 @@ Use --live for a fresh DHT provider count (requires content routing).
 				return err
 			}
 			replicationMin = int(cfg.OnDemandPinning.ReplicationTargetMin.WithDefault(config.DefaultOnDemandPinReplicationTargetMin))
-			replicationMax = int(cfg.OnDemandPinning.ReplicationTargetMax.WithDefault(config.DefaultOnDemandPinReplicationTargetMax))
 		}
 
 		var records []ondemandpin.Record
@@ -284,7 +292,7 @@ Use --live for a fresh DHT provider count (requires content routing).
 				g.Go(func() error {
 					lookupCtx, cancel := context.WithTimeout(gctx, ondemandpin.CheckTimeout)
 					defer cancel()
-					count, ok := ondemandpin.CountProvidersLive(lookupCtx, n.Routing, n.Identity, c, replicationMin, replicationMax)
+					count, ok := ondemandpin.CountProvidersLive(lookupCtx, n.Routing, n.Identity, c, replicationMin)
 					liveResults[i] = liveResult{count: count, ok: ok}
 					return nil
 				})
@@ -301,6 +309,7 @@ Use --live for a fresh DHT provider count (requires content routing).
 			}
 			out := OnDemandLsOutput{
 				Cid:            rec.Cid.String(),
+				Name:           rec.Name,
 				HasOnDemandPin: hasOnDemandPin,
 				LastResult:     rec.LastResult,
 				FailureCount:   rec.FailureCount,
@@ -344,6 +353,9 @@ Use --live for a fresh DHT provider count (requires content routing).
 				pinState = "pinned"
 			}
 			fmt.Fprintf(w, "%s  %s", out.Cid, pinState)
+			if out.Name != "" {
+				fmt.Fprintf(w, "  name=%q", out.Name)
+			}
 			if out.Providers != nil {
 				fmt.Fprintf(w, "  providers=%d", *out.Providers)
 			} else if out.ProvidersUnknown {

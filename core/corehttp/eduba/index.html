@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Eduba</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <div>
+        <h1>Eduba</h1>
+        <img src="name.svg" alt="" title="é-dub-ba">
+      </div>
+      <p id="node" role="status">connecting</p>
+      <button id="add" type="button">Add files</button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <p id="banner" role="alert" hidden></p>
+
+    <input id="picker" type="file" multiple hidden>
+    <input id="folder-picker" type="file" webkitdirectory hidden>
+
+    <ul id="jobs" aria-live="polite"></ul>
+
+    <p id="empty" hidden>No files yet. Add some, or drop them anywhere on this page.</p>
+
+    <div id="list" hidden>
+      <table>
+        <tbody id="files"></tbody>
+      </table>
+      <div class="below">
+        <p class="legend">
+          <span><i class="copy here on"></i>this device</span>
+          <span><i class="copy here on leaving"></i>released soon</span>
+          <span><i class="copy on"></i>another copy</span>
+          <span><i class="copy need"></i>still needed</span>
+        </p>
+        <button id="check" type="button" title="Check now" aria-label="Check now"></button>
+      </div>
+    </div>
+  </main>
+
+  <footer class="wrap">
+    <p id="storage" hidden></p>
+  </footer>
+
+  <dialog id="add-dialog" aria-label="Add">
+    <div>
+      <button id="choose" type="button">Files</button>
+      <button id="choose-folder" type="button">Folder</button>
+      <form id="add-link">
+        <input id="link" type="text" autocomplete="off" spellcheck="false"
+               placeholder="Link" aria-label="Link to a shared file or folder">
+        <button type="submit">Add</button>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog id="confirm">
+    <form method="dialog">
+      <p id="confirm-text"></p>
+      <button value="cancel">Keep</button>
+      <button value="ok">Remove</button>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -287,6 +287,7 @@ config file at runtime.
     - [`badgerds` profile](#badgerds-profile)
     - [`badgerds-measure` profile](#badgerds-measure-profile)
     - [`lowpower` profile](#lowpower-profile)
+    - [`eduba` profile](#eduba-profile)
     - [`announce-off` profile](#announce-off-profile)
     - [`announce-on` profile](#announce-on-profile)
     - [`unixfs-v0-2015` profile](#unixfs-v0-2015-profile)
@@ -4792,6 +4793,15 @@ Reduces daemon overhead on the system by disabling optional swarm services.
 > This profile is provided for legacy reasons.
 > With modern Kubo setting the above should not be necessary.
 > For running on constrained hardware, see [Kubo on low-memory devices](production/low-memory.md): it covers these settings individually, plus memory limits (systemd, `GOMEMLIMIT`) and DHT announcement sizing.
+
+### `eduba` profile
+
+Sets up a node for [Eduba](../EDUBA.md).
+
+- Enables [`Experimental.OnDemandPinningEnabled`](#experimentalondemandpinningenabled).
+- [`Provide.Strategy`](#providestrategy) set to `pinned`, so that provider counts match the copies of a CID.
+- [`OnDemandPinning.ReplicationTargetMin`](#ondemandpinningreplicationtargetmin) and [`OnDemandPinning.ReplicationTargetMax`](#ondemandpinningreplicationtargetmax) set to `3`: the node's own copy and 3 others.
+- [`Import.*`](#import) set as in the [`unixfs-v1-2025` profile](#unixfs-v1-2025-profile), so that every node gives the same file the same CID. Provider counts are per CID: nodes that import the same file with different settings do not see each other's copies.
 
 ### `announce-off` profile
 

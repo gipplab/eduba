@@ -42,6 +42,19 @@ func TestStoreRoundTrip(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotRegistered)
 }
 
+// AddNamed keeps the display name.
+func TestStoreAddNamed(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	c := testCID(t, "named")
+
+	require.NoError(t, s.AddNamed(ctx, c, "notes.txt"))
+
+	rec, err := s.Get(ctx, c)
+	require.NoError(t, err)
+	assert.Equal(t, "notes.txt", rec.Name)
+}
+
 // Get on a CID that was never registered returns ErrNotRegistered.
 func TestStoreGetNotRegistered(t *testing.T) {
 	ctx := context.Background()

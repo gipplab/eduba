@@ -864,6 +864,7 @@ func serveHTTPApi(req *cmds.Request, cctx *oldcmds.Context) (<-chan error, error
 				rpc = strings.Replace(rpc, "[::]:", "[::1]:", 1)
 			}
 			fmt.Printf("WebUI: http://%s/webui\n", rpc)
+			fmt.Printf("Eduba: http://%s/eduba\n", rpc)
 		}
 	}
 
@@ -884,6 +885,7 @@ func serveHTTPApi(req *cmds.Request, cctx *oldcmds.Context) (<-chan error, error
 		corehttp.CheckVersionOption(),
 		corehttp.CommandsOption(*cctx),
 		corehttp.WebUIOption,
+		corehttp.EdubaOption,
 		gatewayOpt,
 		corehttp.VersionOption(),
 		defaultMux("/debug/vars"),
