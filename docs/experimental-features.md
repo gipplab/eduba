@@ -650,6 +650,14 @@ Requires `Provide.Enabled` and a `Provide.Strategy` that includes `pinned` or
 `roots`: with the default `all`, unpinned blocks stay announced until they are
 garbage-collected.
 
+The checker respects `Datastore.StorageMax` times
+`Datastore.StorageGCWatermark`: content that has to be fetched is pinned only
+if it fits, by the size its root states. Content that is on the node already
+is pinned in any case. With `OnDemandPinning.MakeRoom` a node at its limit
+gives up what the checker pinned and matters less for what matters more, and
+collects garbage to free the space: content from other nodes goes before the
+node's own, and content with many providers before content with few.
+
 A garbage collection leaves alone what is registered and not decided on yet,
 so content can be registered right after `ipfs add --pin=false`. A collection
 that runs during such an `ipfs add` still removes its blocks. To be safe, add
@@ -675,7 +683,7 @@ ipfs config Provide.Strategy pinned
 
 See [`OnDemandPinning`](https://github.com/ipfs/kubo/blob/master/docs/config.md#ondemandpinning)
 for tunable parameters: `ReplicationTargetMin`, `ReplicationTargetMax`,
-`CheckInterval`, `UnpinGracePeriod`, `UnpinEnabled`, and `DryRun`.
+`CheckInterval`, `UnpinGracePeriod`, `UnpinEnabled`, `MakeRoom`, and `DryRun`.
 
 `ipfs pin ondemand ls` shows the last check time, provider count, result, and
 computed unpin time. Set `OnDemandPinning.DryRun` to observe decisions without

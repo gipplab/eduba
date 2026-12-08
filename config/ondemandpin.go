@@ -37,6 +37,11 @@ type OnDemandPinning struct {
 	// `ipfs pin ondemand rm` still removes checker-owned pins.
 	UnpinEnabled Flag `json:",omitempty"`
 
+	// When true, a node at its storage limit unpins what the checker pinned
+	// and matters less to make room for what matters more, and collects
+	// garbage to free the space.
+	MakeRoom Flag `json:",omitempty"`
+
 	// When true, the checker logs pin/unpin decisions but does not change the pinset.
 	DryRun Flag `json:",omitempty"`
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	pin "github.com/ipfs/boxo/pinning/pinner"
@@ -46,6 +47,14 @@ type PinService interface {
 	Pin(ctx context.Context, c cid.Cid, name string) error
 	Unpin(ctx context.Context, c cid.Cid) error
 	PinOwnership(ctx context.Context, c cid.Cid, onDemandName string) (PinOwnership, error)
+
+	// Held returns the CIDs that are pinned under name.
+	Held(ctx context.Context, name string) (*cid.Set, error)
+	// Size returns the size of the DAG below c, as its root states it.
+	Size(ctx context.Context, c cid.Cid) (uint64, error)
+	// Missing returns how much of the DAG below c was not on this node
+	// when it was called. Both fetch the root to find out.
+	Missing(ctx context.Context, c cid.Cid) (uint64, error)
 }
 
 type StorageChecker interface {
@@ -72,10 +81,15 @@ type Checker struct {
 	unpinGracePeriod time.Duration
 	maxBackoff       time.Duration
 	unpinEnabled     bool
+	makeRoomEnabled  bool
 	dryRun           bool
 
 	now         func() time.Time
 	graceJitter func() time.Duration
+
+	roomMu      sync.Mutex // one check makes room at a time
+	collect     atomic.Pointer[func(context.Context) error]
+	collectedAt time.Time
 
 	urgentMu sync.Mutex
 	urgent   []cid.Cid
@@ -105,6 +119,7 @@ func NewChecker(
 		unpinGracePeriod: cfg.UnpinGracePeriod.WithDefault(config.DefaultOnDemandPinUnpinGracePeriod),
 		maxBackoff:       config.DefaultOnDemandPinCheckBackoffMax,
 		unpinEnabled:     cfg.UnpinEnabled.WithDefault(true),
+		makeRoomEnabled:  cfg.MakeRoom.WithDefault(false),
 		dryRun:           cfg.DryRun.WithDefault(false),
 
 		now:    time.Now,
@@ -176,6 +191,9 @@ func (c *Checker) drainUrgent(ctx context.Context) {
 		}
 		c.checkRecord(ctx, rec, true)
 	}
+	if len(batch) > 0 {
+		c.trim(ctx)
+	}
 }
 
 func (c *Checker) checkAll(ctx context.Context) {
@@ -199,6 +217,7 @@ func (c *Checker) checkAll(ctx context.Context) {
 		})
 	}
 	_ = g.Wait()
+	c.trim(ctx)
 }
 
 // checkRecord pins below min, starts grace above max, clears grace in the deadband.
@@ -228,7 +247,8 @@ func (c *Checker) checkRecord(ctx context.Context, rec *Record, immediate bool) 
 	}
 
 	needOverMax := own.HasOnDemandPin || !rec.LastAboveTarget.IsZero() || !rec.UnpinAt.IsZero()
-	count, ok := CountProviders(lookupCtx, c.routing, c.selfID, rec.Cid, c.replicationMin, c.replicationMax, needOverMax)
+	providers, ok := countedProviders(lookupCtx, c.routing, c.selfID, rec.Cid, c.replicationMin, c.replicationMax, needOverMax)
+	count := len(providers)
 	if !ok {
 		rec.LastResult = "lookup-unknown"
 		c.recordFailure(ctx, rec, fmt.Errorf("provider count unknown"))
@@ -237,6 +257,7 @@ func (c *Checker) checkRecord(ctx context.Context, rec *Record, immediate bool) 
 	log.Debugw("provider count", "cid", rec.Cid, "count", count, "min", c.replicationMin, "max", c.replicationMax, "hasOnDemandPin", own.HasOnDemandPin)
 
 	rec.LastProviderCount = count
+	rec.CloserProviders = unpinRank(c.selfID, providers, rec.Cid)
 	switch {
 	case count < c.replicationMin:
 		if err := c.handleUnderReplicated(ctx, lookupCtx, rec, count, own); err != nil {
@@ -264,12 +285,6 @@ func (c *Checker) handleUnderReplicated(runCtx, lookupCtx context.Context, rec *
 		return nil
 	}
 
-	if !c.hasStorageBudget(runCtx) {
-		log.Warnw("skipping pin: repo near storage limit", "cid", rec.Cid)
-		rec.LastResult = "storage-limit"
-		return nil
-	}
-
 	// Re-check: a user pin may have appeared during the provider lookup.
 	ownNow, err := c.pins.PinOwnership(lookupCtx, rec.Cid, OnDemandPinName)
 	if err != nil {
@@ -282,8 +297,22 @@ func (c *Checker) handleUnderReplicated(runCtx, lookupCtx context.Context, rec *
 	}
 
 	if c.dryRun {
+		if c.shortBy(runCtx, 0) > 0 {
+			rec.LastResult = "storage-limit"
+			return nil
+		}
 		log.Infow("dry-run: would pin", "cid", rec.Cid, "providers", count, "min", c.replicationMin)
 		rec.LastResult = "would-pin"
+		return nil
+	}
+
+	fits, err := c.admit(runCtx, rec)
+	if err != nil {
+		return fmt.Errorf("size: %w", err)
+	}
+	if !fits {
+		log.Warnw("skipping pin: no room below the storage limit", "cid", rec.Cid)
+		rec.LastResult = "storage-limit"
 		return nil
 	}
 
@@ -321,14 +350,15 @@ func (c *Checker) handleWellReplicated(runCtx, lookupCtx context.Context, rec *R
 	if !ok {
 		return fmt.Errorf("provider lookup did not finish")
 	}
+	rank := unpinRank(c.selfID, providers, rec.Cid)
 	rec.LastProviderCount = len(providers)
+	rec.CloserProviders = rank
 	if len(providers) <= c.replicationMax {
 		rec.LastAboveTarget = time.Time{}
 		rec.UnpinAt = time.Time{}
 		rec.LastResult = "deadband"
 		return nil
 	}
-	rank := unpinRank(c.selfID, providers, rec.Cid)
 	turn := c.unpinGracePeriod + time.Duration(len(providers)-rank)*(amino.DefaultProvideValidity+3*c.checkInterval)
 
 	if rec.LastAboveTarget.IsZero() {
@@ -365,12 +395,7 @@ func (c *Checker) handleWellReplicated(runCtx, lookupCtx context.Context, rec *R
 		}
 		log.Infow("unpinned", "cid", rec.Cid, "providers", count, "max", c.replicationMax)
 		rec.LastResult = "unpinned"
-		// Stop announcing, unless something else still pins the CID.
-		if left, err := c.pins.PinOwnership(lookupCtx, rec.Cid, OnDemandPinName); err == nil && !left.Pinned {
-			if err := c.provider.StopProviding(rec.Cid.Hash()); err != nil {
-				log.Warnw("failed to stop providing after unpin", "cid", rec.Cid, "error", err)
-			}
-		}
+		c.stopProviding(lookupCtx, rec.Cid)
 	} else {
 		log.Infow("relinquishing management: pin name changed externally", "cid", rec.Cid)
 		rec.LastResult = "released"
@@ -379,6 +404,17 @@ func (c *Checker) handleWellReplicated(runCtx, lookupCtx context.Context, rec *R
 	rec.LastAboveTarget = time.Time{}
 	rec.UnpinAt = time.Time{}
 	return nil
+}
+
+// stopProviding ends the announcing of target after an unpin, unless
+// something else still pins it.
+func (c *Checker) stopProviding(ctx context.Context, target cid.Cid) {
+	if left, err := c.pins.PinOwnership(ctx, target, OnDemandPinName); err != nil || left.Pinned {
+		return
+	}
+	if err := c.provider.StopProviding(target.Hash()); err != nil {
+		log.Warnw("failed to stop providing after unpin", "cid", target, "error", err)
+	}
 }
 
 func (c *Checker) scheduleNext(rec *Record, outcome string) {
@@ -444,21 +480,6 @@ func (c *Checker) saveRecord(ctx context.Context, rec *Record) {
 	}
 }
 
-func (c *Checker) hasStorageBudget(ctx context.Context) bool {
-	if c.storage == nil {
-		return true
-	}
-	used, limit, err := c.storage.StorageUsage(ctx)
-	if err != nil {
-		log.Warnw("failed to check storage usage, proceeding with pin", "error", err)
-		return true
-	}
-	if limit == 0 {
-		return true
-	}
-	return used < limit
-}
-
 // unpinRank returns how many providers are closer to c than self.
 func unpinRank(self peer.ID, providers []peer.ID, c cid.Cid) int {
 	rank := 0
@@ -521,6 +542,12 @@ func PinHasName(ctx context.Context, p pin.Pinner, c cid.Cid, name string) (bool
 // When needOverMax is false, cancels once count >= min; otherwise only once count > max.
 // ok is false if the lookup was cancelled before reaching min providers.
 func CountProviders(ctx context.Context, cr routing.ContentRouting, selfID peer.ID, c cid.Cid, min, max int, needOverMax bool) (count int, ok bool) {
+	providers, ok := countedProviders(ctx, cr, selfID, c, min, max, needOverMax)
+	return len(providers), ok
+}
+
+// countedProviders is CountProviders with the providers it counted.
+func countedProviders(ctx context.Context, cr routing.ContentRouting, selfID peer.ID, c cid.Cid, min, max int, needOverMax bool) (providers []peer.ID, ok bool) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -528,24 +555,20 @@ func CountProviders(ctx context.Context, cr routing.ContentRouting, selfID peer.
 	seen := make(map[peer.ID]struct{})
 	done := false
 	for pi := range ch {
-		if done {
-			continue
-		}
-		if pi.ID == selfID {
+		if _, dup := seen[pi.ID]; done || dup || pi.ID == selfID {
 			continue
 		}
 		seen[pi.ID] = struct{}{}
-		count = len(seen)
-		if count > max || (!needOverMax && count >= min) {
+		providers = append(providers, pi.ID)
+		if len(providers) > max || (!needOverMax && len(providers) >= min) {
 			done = true
 			cancel()
 		}
 	}
-	count = len(seen)
-	if ctx.Err() != nil && count < min {
-		return count, false
+	if ctx.Err() != nil && len(providers) < min {
+		return providers, false
 	}
-	return count, true
+	return providers, true
 }
 
 // CountProvidersLive is like CountProviders but does not cancel early.

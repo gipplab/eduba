@@ -87,17 +87,31 @@ func (m *mockProvider) StopProviding(keys ...mh.Multihash) error {
 	return nil
 }
 
+// mockPins is also the disk of the node: it holds what is pinned, and what
+// lost its pin or never had one until the next collection.
 type mockPins struct {
 	mu     sync.Mutex
 	pinned map[cid.Cid]string
+	loose  map[cid.Cid]struct{}
+	sizes  map[cid.Cid]uint64
+	limit  uint64
+
+	collections int
 }
 
-func newMockPins() *mockPins { return &mockPins{pinned: make(map[cid.Cid]string)} }
+func newMockPins() *mockPins {
+	return &mockPins{
+		pinned: make(map[cid.Cid]string),
+		loose:  make(map[cid.Cid]struct{}),
+		sizes:  make(map[cid.Cid]uint64),
+	}
+}
 
 func (m *mockPins) Pin(_ context.Context, c cid.Cid, name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.pinned[c] = name
+	delete(m.loose, c)
 	return nil
 }
 
@@ -105,6 +119,59 @@ func (m *mockPins) Unpin(_ context.Context, c cid.Cid) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.pinned, c)
+	m.loose[c] = struct{}{}
+	return nil
+}
+
+func (m *mockPins) Held(_ context.Context, name string) (*cid.Set, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	held := cid.NewSet()
+	for c, n := range m.pinned {
+		if n == name {
+			held.Add(c)
+		}
+	}
+	return held, nil
+}
+
+func (m *mockPins) Size(_ context.Context, c cid.Cid) (uint64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sizes[c], nil
+}
+
+func (m *mockPins) Missing(_ context.Context, c cid.Cid) (uint64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.onDisk(c) {
+		return 0, nil
+	}
+	return m.sizes[c], nil
+}
+
+func (m *mockPins) onDisk(c cid.Cid) bool {
+	_, pinned := m.pinned[c]
+	_, loose := m.loose[c]
+	return pinned || loose
+}
+
+func (m *mockPins) StorageUsage(context.Context) (used, limit uint64, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for c, size := range m.sizes {
+		if m.onDisk(c) {
+			used += size
+		}
+	}
+	return used, m.limit, nil
+}
+
+func (m *mockPins) collect(context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	clear(m.loose)
+	m.collections++
 	return nil
 }
 

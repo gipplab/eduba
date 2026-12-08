@@ -90,6 +90,69 @@ func (s *kuboPinService) Unpin(ctx context.Context, c cid.Cid) error {
 	return s.pinner.Flush(ctx)
 }
 
+func (s *kuboPinService) Held(ctx context.Context, name string) (*cid.Set, error) {
+	return ondemandpin.PinsNamed(ctx, s.pinner, name)
+}
+
+func (s *kuboPinService) Size(ctx context.Context, c cid.Cid) (uint64, error) {
+	root, err := s.fetchRoot(ctx, c)
+	if err != nil {
+		return 0, err
+	}
+	return root.Size()
+}
+
+func (s *kuboPinService) Missing(ctx context.Context, c cid.Cid) (uint64, error) {
+	here, err := s.bs.Has(ctx, c)
+	if err != nil {
+		return 0, err
+	}
+	root, err := s.fetchRoot(ctx, c)
+	if err != nil {
+		return 0, err
+	}
+	missing, err := s.missingBelow(ctx, root, cid.NewSet())
+	if err != nil {
+		return 0, err
+	}
+	if !here {
+		missing += uint64(len(root.RawData()))
+	}
+	return missing, nil
+}
+
+// missingBelow adds up the sizes of the links below node that lead to blocks
+// this node does not have. A link states the size of all that is below it.
+func (s *kuboPinService) missingBelow(ctx context.Context, node format.Node, seen *cid.Set) (uint64, error) {
+	var missing uint64
+	for _, link := range node.Links() {
+		if !seen.Visit(link.Cid) {
+			continue
+		}
+		has, err := s.bs.Has(ctx, link.Cid)
+		if err != nil {
+			return 0, err
+		}
+		if !has {
+			missing += link.Size
+			continue
+		}
+		if link.Cid.Type() == cid.Raw {
+			continue // a leaf
+		}
+		child, err := s.dag.Get(ctx, link.Cid)
+		if err != nil {
+			return 0, err
+		}
+		below, err := s.missingBelow(ctx, child, seen)
+		if err != nil {
+			return 0, err
+		}
+		missing += below
+	}
+	return missing, nil
+}
+
 func (s *kuboPinService) PinOwnership(ctx context.Context, c cid.Cid, onDemandName string) (ondemandpin.PinOwnership, error) {
 	return ondemandpin.PinOwnershipFromPinner(ctx, s.pinner, c, onDemandName)
 }

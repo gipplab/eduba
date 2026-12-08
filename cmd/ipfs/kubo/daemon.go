@@ -647,6 +647,13 @@ take effect.
 		return err
 	}
 
+	// on-demand pinning frees space with the garbage collection of the node
+	if checker := node.OnDemandPinChecker; checker != nil {
+		checker.CollectWith(func(ctx context.Context) error {
+			return corerepo.GarbageCollect(node, ctx)
+		})
+	}
+
 	// Add any files downloaded by external migrations (embedded migrations don't download files)
 	if externalMigrationFetcher != nil && (cacheMigrations || pinMigrations) {
 		err = addMigrations(cctx.Context(), node, externalMigrationFetcher, pinMigrations)

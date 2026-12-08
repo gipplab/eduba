@@ -32,6 +32,7 @@ type Record struct {
 	NextCheckAt       time.Time `json:"NextCheckAt"`
 	LastCheckedAt     time.Time `json:"LastCheckedAt"`
 	LastProviderCount int       `json:"LastProviderCount,omitempty"`
+	CloserProviders   int       `json:"CloserProviders,omitempty"` // of those, the ones closer to the CID than this node
 	LastResult        string    `json:"LastResult,omitempty"`
 	CreatedAt         time.Time `json:"CreatedAt"`
 }

@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 
+	"github.com/ipfs/go-test/random"
 	"github.com/ipfs/kubo/config"
 	"github.com/ipfs/kubo/test/cli/harness"
 	"github.com/stretchr/testify/assert"
@@ -152,6 +155,72 @@ func TestPinOnDemand(t *testing.T) {
 		assert.Contains(t, res.Stderr.String(), "already registered")
 		assert.Contains(t, onDemandPins(node), pinned)
 	})
+
+	const (
+		fileSize = 2 << 20
+		limit    = 3 << 20 // room for one of the files
+	)
+	megabytes := func() *bytes.Reader { return bytes.NewReader(random.Bytes(fileSize)) }
+
+	// atLimit starts a node that holds a file of another node, which leaves
+	// no room for a second file of that size.
+	atLimit := func(t *testing.T, makeRoom config.Flag) (node, source *harness.Node, theirs string) {
+		nodes := harness.NewT(t).NewNodes(2).Init()
+		nodes[1].UpdateConfig(func(cfg *config.Config) {
+			enable(cfg)
+			cfg.OnDemandPinning.MakeRoom = makeRoom
+			cfg.Datastore.StorageMax = "3MiB"
+			cfg.Datastore.StorageGCWatermark = 100
+		})
+		nodes.StartDaemons().Connect()
+		t.Cleanup(func() { nodes.StopDaemons() })
+		source, node = nodes[0], nodes[1]
+
+		theirs = source.IPFSAdd(megabytes())
+		node.IPFS("pin", "ondemand", "add", "--from", source.PeerID().String(), theirs)
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Contains(ct, onDemandPins(node), theirs)
+		}, time.Minute, 500*time.Millisecond)
+		return node, source, theirs
+	}
+
+	t.Run("a node at its limit gives up a file of another node for its own", func(t *testing.T) {
+		t.Parallel()
+		node, _, theirs := atLimit(t, config.True)
+
+		own := node.IPFSAdd(megabytes())
+		node.IPFS("pin", "ondemand", "add", "--adopt", own)
+
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.NotContains(ct, onDemandPins(node), theirs)
+			assert.Less(ct, repoSize(t, node), uint64(limit))
+		}, time.Minute, 500*time.Millisecond)
+		assert.Contains(t, onDemandPins(node), own)
+		assert.Contains(t, onDemandRecord(node, theirs), `"LastResult":"storage-limit"`)
+	})
+
+	t.Run("a node at its limit keeps what it has while making room is off", func(t *testing.T) {
+		t.Parallel()
+		node, source, theirs := atLimit(t, config.Default)
+
+		// what does not fit is not fetched
+		more := source.IPFSAdd(megabytes())
+		node.IPFS("pin", "ondemand", "add", "--from", source.PeerID().String(), more)
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Contains(ct, onDemandRecord(node, more), `"LastResult":"storage-limit"`)
+		}, time.Minute, 500*time.Millisecond)
+		assert.Less(t, repoSize(t, node), uint64(limit))
+
+		// an own file is kept, and nothing gives way to it
+		own := node.IPFSAdd(megabytes())
+		node.IPFS("pin", "ondemand", "add", "--adopt", own)
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Contains(ct, onDemandRecord(node, own), `"LastResult":"holding"`)
+		}, time.Minute, 500*time.Millisecond)
+		assert.Contains(t, onDemandPins(node), theirs)
+		assert.Contains(t, onDemandPins(node), own)
+		assert.Greater(t, repoSize(t, node), uint64(limit))
+	})
 }
 
 func onDemandPins(node *harness.Node) string {
@@ -160,4 +229,10 @@ func onDemandPins(node *harness.Node) string {
 
 func onDemandRecord(node *harness.Node, cid string) string {
 	return node.IPFS("pin", "ondemand", "ls", "--enc=json", cid).Stdout.String()
+}
+
+func repoSize(t require.TestingT, node *harness.Node) uint64 {
+	var stat struct{ RepoSize uint64 }
+	require.NoError(t, json.Unmarshal(node.IPFS("repo", "stat", "--size-only", "--enc=json").Stdout.Bytes(), &stat))
+	return stat.RepoSize
 }

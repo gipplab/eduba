@@ -137,6 +137,7 @@ config file at runtime.
     - [`OnDemandPinning.CheckInterval`](#ondemandpinningcheckinterval)
     - [`OnDemandPinning.UnpinGracePeriod`](#ondemandpinningunpingraceperiod)
     - [`OnDemandPinning.UnpinEnabled`](#ondemandpinningunpinenabled)
+    - [`OnDemandPinning.MakeRoom`](#ondemandpinningmakeroom)
     - [`OnDemandPinning.DryRun`](#ondemandpinningdryrun)
   - [`Pinning`](#pinning)
     - [`Pinning.RemoteServices`](#pinningremoteservices)
@@ -2429,6 +2430,49 @@ delete anything. Removing a registration with `ipfs pin ondemand rm` still
 unpins checker-owned pins.
 
 Default: `true`
+
+Type: `flag`
+
+### `OnDemandPinning.MakeRoom`
+
+What the checker does when a registered CID needs a copy on this node and the
+repo has no room for it below [`Datastore.StorageMax`](#datastorestoragemax)
+times [`Datastore.StorageGCWatermark`](#datastorestoragegcwatermark).
+
+Content that is on the node already is pinned in any case, since it takes no
+further room. Content that has to be fetched has to fit, by the size its root
+states. When `false`, a CID that does not fit waits with the result
+`storage-limit`, and the checker gives up nothing for it.
+
+When `true`, the node holds on to the content that matters most:
+
+- Content the checker pinned gives way to content that ranks above it.
+  Content with more providers than `ReplicationTargetMax` goes first, whoever
+  it belongs to. Then comes content that was registered with `--from` another
+  node, and last what the node added itself. Within both, content with more
+  providers goes before content with fewer.
+- As the holder closest to a CID, by the XOR distance that also orders
+  unpinning, the node treats its copy as the last one. Every other holder may
+  give way to that one, so it does not give way too.
+- Content is given up only if that makes enough room. It stays registered, and
+  the node pins it again once it is needed and fits.
+- A removed pin frees no space by itself, so the checker runs the garbage
+  collection of the node. As `ipfs repo gc` does, it removes every block that
+  is not pinned. It runs at most once per `2 * CheckInterval` before
+  anything is given up, and once after.
+- A node that got above its limit, as by `ipfs add`, comes back below it the
+  same way.
+
+Has no effect while `UnpinEnabled` is `false` or `DryRun` is `true`.
+
+> [!WARNING]
+> The DHT lists a provider for up to 48h after it dropped its copy or went
+> offline, and making room does not wait as `UnpinGracePeriod` does. A node
+> can give up content that looks well replicated and is not. The rule for the
+> closest holder covers nodes that make room at the same time, not providers
+> that are gone.
+
+Default: `false`. The [`eduba` profile](#eduba-profile) sets it to `true`.
 
 Type: `flag`
 
