@@ -111,3 +111,28 @@ func TestUpdateIfChangedSkipsIdenticalWrites(t *testing.T) {
 	got := mustGet(t, s, c)
 	assert.Equal(t, "deadband", got.LastResult)
 }
+
+// What the checker has not decided on is the content a garbage collection
+// has to leave alone.
+func TestStoreUndecided(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	fresh, failed, decided := testCID(t, "fresh"), testCID(t, "failed"), testCID(t, "decided")
+	for _, c := range []cid.Cid{fresh, failed, decided} {
+		require.NoError(t, s.Add(ctx, c))
+	}
+
+	rec, err := s.Get(ctx, failed)
+	require.NoError(t, err)
+	rec.LastCheckedAt, rec.FailureCount = s.now(), 1
+	require.NoError(t, s.Update(ctx, rec))
+
+	rec, err = s.Get(ctx, decided)
+	require.NoError(t, err)
+	rec.LastCheckedAt, rec.LastResult = s.now(), "deadband"
+	require.NoError(t, s.Update(ctx, rec))
+
+	undecided, err := s.Undecided(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []cid.Cid{fresh, failed}, undecided)
+}

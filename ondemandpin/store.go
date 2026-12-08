@@ -132,6 +132,23 @@ func (s *Store) List(ctx context.Context) ([]Record, error) {
 	return records, nil
 }
 
+// Undecided returns the registered CIDs that the checker has not decided on:
+// it has yet to check them, or its last check failed. Their content may be on
+// this node without a pin, as after "ipfs add --pin=false".
+func (s *Store) Undecided(ctx context.Context) ([]cid.Cid, error) {
+	records, err := s.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var undecided []cid.Cid
+	for _, rec := range records {
+		if rec.LastCheckedAt.IsZero() || rec.FailureCount > 0 {
+			undecided = append(undecided, rec.Cid)
+		}
+	}
+	return undecided, nil
+}
+
 func (s *Store) Update(ctx context.Context, rec *Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

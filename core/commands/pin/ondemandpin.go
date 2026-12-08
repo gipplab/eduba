@@ -6,8 +6,11 @@ import (
 	"io"
 	"time"
 
+	pin "github.com/ipfs/boxo/pinning/pinner"
+	"github.com/ipfs/go-cid"
 	cmds "github.com/ipfs/go-ipfs-cmds"
 	"github.com/ipfs/kubo/config"
+	"github.com/ipfs/kubo/core"
 	cmdenv "github.com/ipfs/kubo/core/commands/cmdenv"
 	"github.com/ipfs/kubo/core/commands/cmdutils"
 	"github.com/ipfs/kubo/ondemandpin"
@@ -19,6 +22,7 @@ const (
 	onDemandLiveOptionName         = "live"
 	onDemandNumProvidersOptionName = "num-providers"
 	onDemandFromOptionName         = "from"
+	onDemandAdoptOptionName        = "adopt"
 	liveLookupParallelism          = 8
 )
 
@@ -52,6 +56,15 @@ var addOnDemandPinCmd = &cmds.Command{
 	Helptext: cmds.HelpText{
 		Tagline:          "Register CIDs for on-demand pinning.",
 		ShortDescription: `Registers CID(s) for on-demand pinning; checker pins when needed.`,
+		LongDescription: `
+Registers CID(s) for on-demand pinning; checker pins when needed.
+
+Content that is on this node without a pin stays through garbage collections
+until the checker has decided on it. A garbage collection that runs during
+'ipfs add --pin=false' still removes blocks of the content. To be safe, add
+with a pin and register with --adopt: the pin goes over to the checker, which
+keeps the content for as long as it is needed.
+`,
 	},
 	Arguments: []cmds.Argument{
 		cmds.StringArg("cid", true, true, "CID(s) to register."),
@@ -59,6 +72,7 @@ var addOnDemandPinCmd = &cmds.Command{
 	Options: []cmds.Option{
 		cmds.StringOption(pinNameOptionName, "n", "An optional name shown in listings."),
 		cmds.StringOption(onDemandFromOptionName, "Peer ID of the node the CID(s) were taken from."),
+		cmds.BoolOption(onDemandAdoptOptionName, "Hand the recursive pin of the CID(s) over to the checker."),
 	},
 	Type: OnDemandPinOutput{},
 	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
@@ -89,6 +103,8 @@ var addOnDemandPinCmd = &cmds.Command{
 			}
 		}
 
+		adopt, _ := req.Options[onDemandAdoptOptionName].(bool)
+
 		api, err := cmdenv.GetApi(env, req)
 		if err != nil {
 			return err
@@ -106,6 +122,11 @@ var addOnDemandPinCmd = &cmds.Command{
 			}
 			c := rp.RootCid()
 
+			if adopt {
+				if err := adoptPin(req.Context, n, c); err != nil {
+					return err
+				}
+			}
 			if err := store.AddFrom(req.Context, c, name, from); err != nil {
 				return err
 			}
@@ -128,6 +149,32 @@ var addOnDemandPinCmd = &cmds.Command{
 			return nil
 		}),
 	},
+}
+
+// adoptPin puts the recursive pin of c under the name of the checker, which
+// decides from then on how long the node keeps the content.
+func adoptPin(ctx context.Context, n *core.IpfsNode, c cid.Cid) error {
+	defer n.Blockstore.PinLock(ctx).Unlock(ctx)
+
+	pinned, err := n.Pinning.CheckIfPinnedWithType(ctx, pin.Recursive, true, c)
+	if err != nil {
+		return err
+	}
+	if !pinned[0].Pinned() {
+		return fmt.Errorf("%s has no recursive pin to adopt", c)
+	}
+	if pinned[0].Name == ondemandpin.OnDemandPinName {
+		return nil
+	}
+
+	root, err := n.DAG.Get(ctx, c)
+	if err != nil {
+		return err
+	}
+	if err := n.Pinning.Pin(ctx, root, true, ondemandpin.OnDemandPinName); err != nil {
+		return err
+	}
+	return n.Pinning.Flush(ctx)
 }
 
 var rmOnDemandPinCmd = &cmds.Command{

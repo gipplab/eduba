@@ -75,7 +75,8 @@ func NewGC(n *core.IpfsNode) (*GC, error) {
 // IpfsNode.RegisterMFSRoot (for example the per-key roots of a writable /ipns
 // FUSE mount). Extra roots are walked best-effort: one that cannot be read
 // (e.g. because its mount is unmounting) is logged and skipped rather than
-// failing the whole GC. FilesRoot is required.
+// failing the whole GC. FilesRoot is required. The roots also include the
+// CIDs that are registered for on-demand pinning and not decided on yet.
 func BestEffortRoots(n *core.IpfsNode) ([]cid.Cid, error) {
 	rootDag, err := n.FilesRoot.GetDirectory().GetNode()
 	if err != nil {
@@ -93,6 +94,16 @@ func BestEffortRoots(n *core.IpfsNode) ([]cid.Cid, error) {
 			continue
 		}
 		roots = append(roots, nd.Cid())
+	}
+
+	// Content that is registered for on-demand pinning and waits for the
+	// checker to decide on it has no pin yet.
+	if n.OnDemandPinStore != nil {
+		undecided, err := n.OnDemandPinStore.Undecided(n.Context())
+		if err != nil {
+			return nil, err
+		}
+		roots = append(roots, undecided...)
 	}
 
 	return roots, nil

@@ -35,7 +35,7 @@ $ ipfs config Provide.Strategy pinned
 
 New CLI commands under `ipfs pin ondemand`:
 
-- `add` register CIDs for on-demand pinning
+- `add` register CIDs for on-demand pinning (`--adopt` hands an existing recursive pin over to the checker)
 - `rm` deregister and unpin
 - `ls` list registered CIDs (use `--live` for DHT provider counts; errors if routing is unavailable; timed-out lookups show as unknown)
 
@@ -45,6 +45,7 @@ Design highlights:
   `kubo:on-demand` so it never removes a user pin.
 - **Storage budget**: skips pinning when repo usage exceeds
   `StorageMax * StorageGCWatermark`.
+- **Safe from garbage collection**: `ipfs repo gc` leaves alone what is registered and not decided on yet, and `ipfs pin ondemand add --adopt` takes over the pin of content that was added with one.
 - **Idle timeout**: DAG fetches timeout after 2 minutes without receiving new
   blocks, allowing large downloads while skipping dead records.
 - **Provide after pin**: after pinning, the checker publishes a DHT provider

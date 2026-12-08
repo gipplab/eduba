@@ -115,6 +115,47 @@ func TestPinOnDemand(t *testing.T) {
 		limited := nodes[2].IPFS("pin", "ondemand", "ls", "--live", "--num-providers=1")
 		assert.Contains(t, limited.Stdout.String(), "providers=1")
 	})
+
+	// Without a daemon nothing decides on the registration.
+	t.Run("a registered upload outlasts a garbage collection", func(t *testing.T) {
+		t.Parallel()
+		node := harness.NewT(t).NewNode().Init()
+		node.UpdateConfig(enable)
+		registered := node.IPFSAddStr("registered and not decided on", "--pin=false")
+		loose := node.IPFSAddStr("not registered", "--pin=false")
+		node.IPFS("pin", "ondemand", "add", registered)
+
+		node.IPFS("repo", "gc")
+		node.IPFS("block", "stat", "--offline", registered)
+		assert.Equal(t, 1, node.RunIPFS("block", "stat", "--offline", loose).ExitCode())
+	})
+
+	t.Run("adopt hands a pin over to the checker", func(t *testing.T) {
+		t.Parallel()
+		node := harness.NewT(t).NewNode().Init()
+		node.UpdateConfig(enable)
+		node.StartDaemon("--offline")
+		defer node.StopDaemon()
+
+		unpinned := node.IPFSAddStr("without a pin", "--pin=false")
+		res := node.RunIPFS("pin", "ondemand", "add", "--adopt", unpinned)
+		assert.Equal(t, 1, res.ExitCode())
+		assert.Contains(t, res.Stderr.String(), "no recursive pin to adopt")
+		assert.Empty(t, node.IPFS("pin", "ondemand", "ls").Stdout.Trimmed())
+
+		pinned := node.IPFSAddStr("with a pin")
+		node.IPFS("pin", "ondemand", "add", "--adopt", pinned)
+		assert.Contains(t, onDemandPins(node), pinned)
+
+		// a second time changes nothing
+		res = node.RunIPFS("pin", "ondemand", "add", "--adopt", pinned)
+		assert.Contains(t, res.Stderr.String(), "already registered")
+		assert.Contains(t, onDemandPins(node), pinned)
+	})
+}
+
+func onDemandPins(node *harness.Node) string {
+	return node.IPFS("pin", "ls", "--type=recursive", "--name", "kubo:on-demand").Stdout.String()
 }
 
 func onDemandRecord(node *harness.Node, cid string) string {

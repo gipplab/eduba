@@ -650,6 +650,12 @@ Requires `Provide.Enabled` and a `Provide.Strategy` that includes `pinned` or
 `roots`: with the default `all`, unpinned blocks stay announced until they are
 garbage-collected.
 
+A garbage collection leaves alone what is registered and not decided on yet,
+so content can be registered right after `ipfs add --pin=false`. A collection
+that runs during such an `ipfs add` still removes its blocks. To be safe, add
+with a pin and register with `--adopt`, which hands the pin over to the
+checker.
+
 **Security consideration**: DHT provider counts can be gamed via Sybil
 attacks. An attacker could inflate provider counts to trick nodes into
 unpinning content that is not actually well-replicated. The grace period
@@ -685,6 +691,9 @@ ipfs config --json OnDemandPinning.DryRun true
 
 # Register a CID for on-demand monitoring
 ipfs pin ondemand add QmExample
+
+# Add a file and leave it to the checker how long this node keeps it
+ipfs pin ondemand add --adopt "$(ipfs add -Q file.txt)"
 
 # List registered CIDs (last check + unpin time; --live needs content routing,
 # --num-providers ends a live count once that many are found)
