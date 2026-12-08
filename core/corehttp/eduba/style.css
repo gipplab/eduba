@@ -81,6 +81,7 @@ button:disabled { color: var(--dim); cursor: default; }
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 
 #banner { margin-bottom: 20px; color: var(--lost); }
+#filter { display: block; width: 100%; margin-top: 14px; background: var(--night); }
 #empty { margin-top: 14px; color: var(--dim); }
 
 body.dropping::after {
@@ -116,8 +117,8 @@ td:last-child { padding-right: 0; }
 
 .name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .name svg { margin-right: 7px; vertical-align: -3px; }
-.name button, .named { padding: 0; border: 0; background: none; font-weight: inherit; }
-.name button:hover, .named:hover { text-decoration: underline; }
+.name button, .named, .wide button { padding: 0; border: 0; background: none; font-weight: inherit; }
+.name button:hover, .named:hover, .wide button:hover { text-decoration: underline; }
 .joined .name, .taken .name { color: var(--gold); }
 .note { color: var(--dim); }
 .source { min-width: 0; }
@@ -134,10 +135,16 @@ td:last-child { padding-right: 0; }
 .source .named::before { display: block; visibility: hidden; }
 .source .named.copied::before { visibility: visible; }
 
-/* what is in a folder has a name, a size and actions, or one line that says why not */
+/* what is in a folder has a name, a size and actions */
 .inside td { padding-top: 6px; padding-bottom: 6px; font-weight: 400; }
 .inside .name { grid-column: 1 / -3; }
-.inside .note:only-child { grid-column: 1 / -1; }
+
+/* a row that is one note: why a folder shows nothing, or how much of a long
+   list is drawn, with the choice of how much at a time on the right */
+.wide td { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.wide button { color: var(--link); }
+.sizes { display: flex; gap: 8px; margin-left: auto; }
+.sizes [aria-pressed="true"] { color: var(--ink); text-decoration: none; cursor: default; }
 
 .actions { text-align: right; }
 .actions .icon { margin-left: 6px; }

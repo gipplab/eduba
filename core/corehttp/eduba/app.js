@@ -5,12 +5,17 @@ import { parseLink, shareLink } from './links.js'
 const LIVE_TTL = 2 * 60 * 1000
 const MORE_TTL = 60 * 60 * 1000
 const MORE_AT_ONCE = 8 // lookups the node runs side by side
+const SIZES = [10, 20, 50, 100] // entries a list can show at a time, the first unless another was chosen
+const SIZE_KEY = 'per-page' // where the browser keeps that choice
+const TAIL = 6 // characters of an ID that are enough to tell it from others
+const OWN = 'own' // names the list of the own files, as a peer ID or a path names another
 const live = new Map() // Cid -> other copies found by "Check now", kept for LIVE_TTL
 const more = new Map() // Cid -> other copies of a file that has just enough, counted for this page
 const asked = new Map() // Cid -> when this page last asked for that count
 const folders = new Map() // Cid -> true for a folder, once the node has looked
 const opened = new Set() // paths of the folders that are expanded
 const listings = new Map() // path -> entries, or the error from reading them
+const shown = new Map() // list -> how many of its entries are drawn, once "Show more" added some
 const nodes = new Map() // peer ID -> what that node publishes: its Name and Files
 let peers = new Set() // peer IDs of the nodes that were added and not forgotten
 let collaborators = new Set() // peer IDs of the nodes this one collaborates with
@@ -20,11 +25,14 @@ let alias = '' // the name this node gives itself
 let target = 5 // other copies a file should have, until the config is read
 let gateway = ''
 let shareGateway = '' // host of the public gateway for copied links
+let step = SIZES.find((size) => size === Number(window.localStorage.getItem(SIZE_KEY))) ?? SIZES[0] // entries a list shows at a time
 let files = []
+let kept = new Map() // Cid -> the own file with that Cid
+let wanted = '' // what the filter looks for in the own files, in lower case
 
 // IDs start alike, their last characters tell them apart.
 function tail (id) {
-  return id.slice(-6)
+  return id.slice(-TAIL)
 }
 
 function title (file) {
@@ -110,6 +118,78 @@ function copies (view) {
   return row
 }
 
+// A row with nothing but a note, as wide as the list.
+function noteRow (text, depth) {
+  const tr = el('tr', depth ? 'inside wide' : 'wide')
+  const td = el('td', 'note', text)
+  td.style.setProperty('--depth', depth)
+  tr.append(td)
+  return tr
+}
+
+// A long list is drawn in part, so that the page stays quick with thousands
+// of entries. upTo is how many entries of a list are drawn.
+function upTo (list) {
+  return shown.get(list) ?? step
+}
+
+// The row that ends a long list: how much of it is drawn, a way to draw more,
+// and the choice of how much at a time.
+function rest (list, total, depth) {
+  if (total <= SIZES[0]) return []
+  const part = Math.min(upTo(list), total)
+  const tr = noteRow(`${part.toLocaleString()} of ${total.toLocaleString()}`, depth)
+  if (part < total) {
+    const button = el('button', '', 'Show more')
+    button.type = 'button'
+    button.onclick = () => {
+      shown.set(list, part + step)
+      draw()
+      findFolders()
+    }
+    tr.firstChild.append(button)
+  }
+  tr.firstChild.append(sizes())
+  return [tr]
+}
+
+// The choice of how many entries the lists show at a time, which the browser keeps.
+function sizes () {
+  const choice = el('span', 'sizes', 'per page')
+  for (const size of SIZES) {
+    const button = el('button', '', size)
+    button.type = 'button'
+    button.ariaPressed = size === step
+    button.onclick = () => {
+      step = size
+      window.localStorage.setItem(SIZE_KEY, size)
+      shown.clear()
+      draw()
+      findFolders()
+    }
+    choice.append(button)
+  }
+  return choice
+}
+
+// The own files that the filter lets through: by a part of the name, by a
+// part of the CID that is long enough to mean it, or by a link that holds
+// the CID.
+function matching () {
+  if (!wanted) return files
+  return files.filter((file) => {
+    const cid = file.Cid.toLowerCase()
+    return title(file).toLowerCase().includes(wanted) ||
+      (wanted.length >= TAIL && cid.includes(wanted)) ||
+      wanted.includes(cid)
+  })
+}
+
+// The own files that are on the page.
+function drawn () {
+  return matching().slice(0, upTo(OWN))
+}
+
 // A button that opens and closes what key stands for: a folder or a node.
 function opener (kind, label, key, onClick) {
   const button = el('button')
@@ -170,15 +250,11 @@ function row (file) {
 function inside (path, depth) {
   const listing = listings.get(path)
   if (!Array.isArray(listing)) {
-    const tr = el('tr', 'inside')
-    const td = el('td', 'note', listing ? 'could not open this folder' : 'opening...')
-    td.style.setProperty('--depth', depth)
-    tr.append(td)
-    return [tr]
+    return [noteRow(listing ? 'could not open this folder' : 'opening...', depth)]
   }
 
   const rows = []
-  for (const entry of listing) {
+  for (const entry of listing.slice(0, upTo(path))) {
     const child = `${path}/${entry.Name}`
     const folder = entry.Type === 1
     const tr = el('tr', 'inside')
@@ -188,7 +264,7 @@ function inside (path, depth) {
     rows.push(tr)
     if (folder && opened.has(child)) rows.push(...inside(child, depth + 1))
   }
-  return rows
+  return [...rows, ...rest(path, listing.length, depth)]
 }
 
 // The name a node gives itself, which may be none.
@@ -228,7 +304,7 @@ function nodeRow (id) {
   button.title = id
   td.append(button)
 
-  const notes = [nodes.has(id) ? `${listed.length} ${listed.length === 1 ? 'file' : 'files'}` : 'not reached']
+  const notes = [nodes.has(id) ? `${listed.length.toLocaleString()} ${listed.length === 1 ? 'file' : 'files'}` : 'not reached']
   const yours = listed.filter((file) => file.From === self).length
   if (yours > 0) notes.push(`${yours} of yours`)
   if (joined) notes.unshift('collaborating')
@@ -248,14 +324,15 @@ function nodeRow (id) {
   }
 
   tr.append(td, el('td', 'note', notes.join(' · ')), actions)
-  return opened.has(id) ? [tr, ...listed.flatMap((file) => offered(id, file))] : [tr]
+  if (!opened.has(id)) return [tr]
+  return [tr, ...listed.slice(0, upTo(id)).flatMap((file) => offered(id, file)), ...rest(id, listed.length, 1)]
 }
 
 function offered (id, file) {
   const name = title(file)
   const path = `/ipfs/${file.Cid}`
   const folder = folders.get(file.Cid)
-  const own = files.find((kept) => kept.Cid === file.Cid)
+  const own = kept.get(file.Cid)
   const left = blocked.has(file.Cid)
   // a file that was taken from another node looks here as it does in the own files
   const tr = el('tr', own?.From ? 'inside taken' : 'inside')
@@ -301,13 +378,14 @@ function toggleNode (id) {
   findFolders()
 }
 
-// A registration does not say if it is a file or a folder, the node has to look.
+// A registration does not say if it is a file or a folder, the node has to
+// look. It looks for the entries that are drawn.
 let looking = false
 async function findFolders () {
   if (looking) return
   looking = true
-  const shown = [...nodes].flatMap(([id, state]) => (opened.has(id) ? state.Files : []))
-  for (const file of [...files, ...shown]) {
+  const theirs = [...nodes].flatMap(([id, state]) => (opened.has(id) ? state.Files.slice(0, upTo(id)) : []))
+  for (const file of [...drawn(), ...theirs]) {
     if (folders.has(file.Cid)) continue
     try {
       const [stat] = await api('files/stat', { arg: `/ipfs/${file.Cid}`, timeout: '10s' })
@@ -321,7 +399,11 @@ async function findFolders () {
 }
 
 function draw () {
-  $('files').replaceChildren(...files.flatMap(row))
+  const found = matching()
+  const rows = found.slice(0, upTo(OWN)).flatMap(row)
+  if (wanted && found.length === 0) rows.push(noteRow('no file found', 0))
+  $('files').replaceChildren(...rows, ...rest(OWN, found.length, 0))
+  $('filter').hidden = files.length <= SIZES[0] && !wanted
   $('list').hidden = files.length === 0
   $('empty').hidden = files.length > 0
   $('found').replaceChildren(...[...known()].flatMap(nodeRow))
@@ -488,14 +570,22 @@ async function leave (id) {
   })
 }
 
+// Asks the node to count the copies of some files now, up to one more than a file should have.
+async function countNow (some) {
+  const cids = some.map((file) => ['arg', file.Cid])
+  const answer = await api('pin/ondemand/ls', [['live', true], ['num-providers', target + 1], ...cids])
+  return answer.filter((file) => !file.ProvidersUnknown)
+}
+
+// Counts for the files that are drawn: every count is a lookup in the network.
 let expiry // the timer that drops the live counts
 async function checkNow () {
+  const some = drawn()
+  if (some.length === 0) return
   const button = $('check')
   button.disabled = true
   try {
-    for (const file of await api('pin/ondemand/ls', { live: true, 'num-providers': target + 1 })) {
-      if (!file.ProvidersUnknown) live.set(file.Cid, file.Providers)
-    }
+    for (const file of await countNow(some)) live.set(file.Cid, file.Providers)
     clearTimeout(expiry)
     expiry = setTimeout(() => {
       live.clear()
@@ -512,12 +602,12 @@ async function checkNow () {
 // The node stops counting the copies of a file once there are enough.
 // Whether there is one more, which the plus stands for, takes another
 // lookup. The page asks for it while it is open, for the files that have
-// just enough: a few at a time, and each one again after MORE_TTL.
+// just enough and are drawn: a few at a time, and each one again after MORE_TTL.
 let counting = false
 async function countMore () {
   if (counting) return
   const now = Date.now()
-  const due = files
+  const due = drawn()
     .filter((file) => counted(file) === target && now - (asked.get(file.Cid) ?? 0) > MORE_TTL)
     .slice(0, MORE_AT_ONCE)
   if (due.length === 0) return
@@ -525,10 +615,7 @@ async function countMore () {
   counting = true
   for (const file of due) asked.set(file.Cid, now)
   try {
-    const cids = due.map((file) => ['arg', file.Cid])
-    for (const file of await api('pin/ondemand/ls', [['live', true], ['num-providers', target + 1], ...cids])) {
-      if (!file.ProvidersUnknown) more.set(file.Cid, file.Providers)
-    }
+    for (const file of await countNow(due)) more.set(file.Cid, file.Providers)
     draw()
   } catch {
     // without an answer the count of the node stays
@@ -549,6 +636,7 @@ async function refresh () {
   if (text !== listed) {
     listed = text
     files = answer.sort((a, b) => b.CreatedAt.localeCompare(a.CreatedAt))
+    kept = new Map(files.map((file) => [file.Cid, file]))
     draw()
   }
   findFolders()
@@ -744,6 +832,13 @@ $('alias').onblur = () => {
 
 $('check').append(icon('refresh'))
 $('check').onclick = checkNow
+
+$('filter').oninput = () => {
+  wanted = $('filter').value.trim().toLowerCase()
+  shown.delete(OWN)
+  draw()
+  findFolders()
+}
 
 // dragenter and dragleave fire for every element the pointer crosses
 let entered = 0

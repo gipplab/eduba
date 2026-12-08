@@ -47,6 +47,10 @@ A folder is added with its structure and counts as one entry.
 A browser leaves out empty folders and follows symbolic links, so a folder that has either gets another CID in the UI than with `ipfs add -r`.
 Files added in the UI are added with a pin, which `ipfs pin ondemand add --adopt` hands over to the checker. This node keeps them until more other nodes hold them than the target asks for.
 
+A list shows its first 10 entries, and "Show more" at its end adds as many again. Next to it, "per page" changes that to 20, 50 or 100, which the browser remembers. That holds for the files of this node, for what is in a folder and for the files of another node.
+With more than 10 files a field above the list finds the files of this node: by a part of their name, by six or more characters of their CID, or by a link to them.
+The page asks the node about copies and folders only for the entries it shows, so "Check now" counts the copies of those.
+
 "Copy link" gives a link through the public gateway in [`Eduba.ShareGateway`](docs/config.md#edubasharegateway), which opens in any browser. Without a gateway it is an `ipfs://` link.
 A link carries no file name, so the UI asks for one when a file is added by its link.
 
