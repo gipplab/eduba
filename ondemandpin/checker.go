@@ -488,13 +488,32 @@ func PinOwnershipFromPinner(ctx context.Context, p pin.Pinner, c cid.Cid, onDema
 	return own, nil
 }
 
+// PinsNamed returns the CIDs that are pinned recursively under name. It reads
+// the pins once, where PinHasName looks through them for one CID.
+func PinsNamed(ctx context.Context, p pin.Pinner, name string) (*cid.Set, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	named := cid.NewSet()
+	for pinned := range p.RecursiveKeys(ctx, true) {
+		if pinned.Err != nil {
+			return nil, pinned.Err
+		}
+		if pinned.Pin.Name == name {
+			named.Add(pinned.Pin.Key)
+		}
+	}
+	return named, nil
+}
+
 // PinHasName is used by the rm command to identify pins managed by on-demand pinning.
+// It asks for the recursive pin of c alone, which takes no walk through the other pins.
 func PinHasName(ctx context.Context, p pin.Pinner, c cid.Cid, name string) (bool, error) {
-	own, err := PinOwnershipFromPinner(ctx, p, c, name)
+	pinned, err := p.CheckIfPinnedWithType(ctx, pin.Recursive, true, c)
 	if err != nil {
 		return false, err
 	}
-	return own.HasOnDemandPin, nil
+	return pinned[0].Pinned() && pinned[0].Name == name, nil
 }
 
 // CountProviders counts providers excluding self. Asks for max+2 results so

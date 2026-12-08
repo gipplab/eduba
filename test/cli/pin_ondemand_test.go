@@ -39,6 +39,7 @@ func TestPinOnDemand(t *testing.T) {
 
 		node.IPFS("pin", "ondemand", "add", cid)
 		assert.Contains(t, node.IPFS("pin", "ondemand", "ls").Stdout.String(), cid)
+		assert.Contains(t, onDemandRecord(node, cid), `"HasOnDemandPin":false`)
 
 		// rm keeps a pin the user made
 		node.IPFS("pin", "add", "--name", "mine", cid)
@@ -88,6 +89,7 @@ func TestPinOnDemand(t *testing.T) {
 			pins := nodes[1].IPFS("pin", "ls", "--type=recursive", "--name", "kubo:on-demand")
 			assert.Contains(ct, pins.Stdout.String(), cid)
 		}, time.Minute, 500*time.Millisecond)
+		assert.Contains(t, onDemandRecord(nodes[1], cid), `"HasOnDemandPin":true`)
 
 		nodes[1].IPFS("pin", "ondemand", "rm", cid)
 		assert.NotContains(t, nodes[1].IPFS("pin", "ls", "--type=recursive").Stdout.String(), cid)
@@ -113,4 +115,8 @@ func TestPinOnDemand(t *testing.T) {
 		limited := nodes[2].IPFS("pin", "ondemand", "ls", "--live", "--num-providers=1")
 		assert.Contains(t, limited.Stdout.String(), "providers=1")
 	})
+}
+
+func onDemandRecord(node *harness.Node, cid string) string {
+	return node.IPFS("pin", "ondemand", "ls", "--enc=json", cid).Stdout.String()
 }

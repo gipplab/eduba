@@ -330,16 +330,17 @@ is quicker for content that has many providers.
 			}
 		}
 
+		held, err := ondemandpin.PinsNamed(req.Context, n.Pinning, ondemandpin.OnDemandPinName)
+		if err != nil {
+			return fmt.Errorf("listing on-demand pins: %w", err)
+		}
+
 		for i, rec := range records {
-			hasOnDemandPin, err := ondemandpin.PinHasName(req.Context, n.Pinning, rec.Cid, ondemandpin.OnDemandPinName)
-			if err != nil {
-				return fmt.Errorf("checking pin state for %s: %w", rec.Cid, err)
-			}
 			out := OnDemandLsOutput{
 				Cid:            rec.Cid.String(),
 				Name:           rec.Name,
 				From:           rec.From.String(),
-				HasOnDemandPin: hasOnDemandPin,
+				HasOnDemandPin: held.Has(rec.Cid),
 				LastResult:     rec.LastResult,
 				FailureCount:   rec.FailureCount,
 				CreatedAt:      rec.CreatedAt.Format(time.RFC3339),
