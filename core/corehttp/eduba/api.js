@@ -27,7 +27,7 @@ export async function stream (cmd, onValue) {
 export function upload (parts, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', '/api/v0/add?pin=false&fast-provide-root=false&progress=false')
+    xhr.open('POST', '/api/v0/add?progress=false')
     xhr.upload.onprogress = (e) => onProgress(e.loaded / e.total)
     xhr.onerror = () => reject(new Error('could not reach this device'))
     xhr.onload = () => {

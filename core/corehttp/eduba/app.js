@@ -371,7 +371,7 @@ async function addItems (items) {
       const added = await upload(item.parts, j.progress)
       const root = added.find((entry) => entry.Name === item.name)
       folders.set(root.Hash, item.parts[0].path !== item.name)
-      await api('pin/ondemand/add', { arg: root.Hash, name: item.name })
+      await api('pin/ondemand/add', { arg: root.Hash, name: item.name, adopt: true })
       j.done()
     } catch (error) {
       j.fail(error)

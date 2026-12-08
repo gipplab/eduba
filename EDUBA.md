@@ -32,6 +32,8 @@ From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was
 - The UI in `core/corehttp/eduba/`, embedded in the binary and served on the RPC port.
 - `ipfs pin ondemand add --name` and `--from`, a display name and the node a file was taken from, stored with the registration.
 - `ipfs pin ondemand ls --live --num-providers`, a live count that ends once it has found that many providers.
+- `ipfs pin ondemand add --adopt`, which hands the pin of a file that was just added over to the checker.
+- A rule for a node whose storage is full, see below: [`OnDemandPinning.MakeRoom`](docs/config.md#ondemandpinningmakeroom). The profile turns it on.
 - Visible nodes, see [`Eduba.Visible`](docs/config.md#edubavisible). A visible node publishes the list of its files under its IPNS name, with the alias from [`Eduba.Alias`](docs/config.md#edubaalias). `ipfs eduba nodes` finds visible nodes and `ipfs eduba show <peer ID>` reads what one publishes. The profile makes a node visible.
 - A list of other nodes that stay in view until they are forgotten: `ipfs eduba peer`.
 - Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`.
@@ -43,7 +45,7 @@ From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was
 The name of this node follows the heading. A click on it copies the peer ID of this node, and the pencil next to it sets `Eduba.Alias`.
 A folder is added with its structure and counts as one entry.
 A browser leaves out empty folders and follows symbolic links, so a folder that has either gets another CID in the UI than with `ipfs add -r`.
-Files added in the UI are not pinned the regular way. They are registered with `ipfs pin ondemand add`, and the checker decides if this node keeps them.
+Files added in the UI are added with a pin, which `ipfs pin ondemand add --adopt` hands over to the checker. This node keeps them until more other nodes hold them than the target asks for.
 
 "Copy link" gives a link through the public gateway in [`Eduba.ShareGateway`](docs/config.md#edubasharegateway), which opens in any browser. Without a gateway it is an `ipfs://` link.
 A link carries no file name, so the UI asks for one when a file is added by its link.
@@ -60,6 +62,32 @@ A file of another node that is added from there is registered like any other, wi
 The two rings on a node start a collaboration, `ipfs eduba collab add`. Its cross then ends the collaboration first.
 The two pages on one of its files add that file alone. Files taken from another node are shown in gold.
 Removing a file that a collaborator lists blocks it, `ipfs eduba block add`.
+
+## When the storage is full
+
+A node stores up to 90% of `Datastore.StorageMax`, which is 9 GB unless it was changed.
+At that limit it does not stop collaborating and it drops nothing at random. It holds on to what matters most:
+
+- A copy that the node is about to release anyway goes first: more other nodes hold the file than the target asks for.
+- Then the files that were taken from other nodes go, and only after all of them the files that were added here.
+- Within both, a file with more other copies goes before one with fewer. The last copy of a file is held the longest.
+- A file gives way only to one that ranks above it, and only if that makes enough room. So a file of this node with no other copy is never given up, and a new file that does not rank higher waits with "no space left here".
+- A file that was given up stays in the list. The node takes it again once it is needed and fits.
+
+A file that is added here is kept first, since it is on the disk already, and room is made for it afterwards. Uploads are not refused, so a node that holds only its own files can grow past the limit.
+
+The node frees the space itself: it runs the garbage collection of Kubo, at most every 20 minutes and after each time it gave something up. That removes every block without a pin, also what was fetched through the gateway.
+
+Two things to know:
+
+- The network lists a node as a holder for up to 48 hours after it dropped a file or went offline. A file can look better replicated than it is, and making room does not wait as releasing a surplus copy does.
+- Of the holders of a file, the one closest to it treats its copy as the last one. So when several full nodes make room at the same time, one of them keeps the file.
+
+To keep everything until there is room by itself, at the price of new files waiting:
+
+```console
+$ ipfs config --json OnDemandPinning.MakeRoom false
+```
 
 ## Visible nodes
 
@@ -101,4 +129,4 @@ $ ipfs eduba collab rm <peer ID>
 $ ipfs eduba collab rm --prune <peer ID>
 ```
 
-Removing a file unpins it and stops this node from announcing it. The data leaves the disk with the next garbage collection, `ipfs repo gc`. What this node announced before stays in the DHT for up to 48 hours, and the list it published was readable by anyone in the meantime.
+Removing a file unpins it and stops this node from announcing it. The data leaves the disk with the next garbage collection: `ipfs repo gc`, or the one a full node runs to make room. What this node announced before stays in the DHT for up to 48 hours, and the list it published was readable by anyone in the meantime.

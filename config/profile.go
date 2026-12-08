@@ -396,17 +396,20 @@ fetching may be degraded.
 		Description: `Enables on-demand pinning with a target of 3 other
 providers and announces only pinned content, so that provider counts
 match the copies of a CID. Imports with the unixfs-v1-2025 settings,
-so that every node gives the same file the same CID. Makes the node
-visible: it publishes the list of its files, and whoever has a CID
-from that list can fetch the file. Set Eduba.Visible to false to keep
-the list to this node. Links copied in the UI go through the public
-gateway inbrowser.link, which Eduba.ShareGateway changes or turns off.
+so that every node gives the same file the same CID. At its storage
+limit the node makes room for the files that matter most, which
+OnDemandPinning.MakeRoom turns off. Makes the node visible: it
+publishes the list of its files, and whoever has a CID from that list
+can fetch the file. Set Eduba.Visible to false to keep the list to
+this node. Links copied in the UI go through the public gateway
+inbrowser.link, which Eduba.ShareGateway changes or turns off.
 `,
 		Transform: func(c *Config) error {
 			c.Experimental.OnDemandPinningEnabled = true
 			c.Provide.Strategy = NewOptionalString("pinned")
 			c.OnDemandPinning.ReplicationTargetMin = *NewOptionalInteger(3)
 			c.OnDemandPinning.ReplicationTargetMax = *NewOptionalInteger(3)
+			c.OnDemandPinning.MakeRoom = True
 			c.Eduba.Visible = True
 			c.Eduba.ShareGateway = "inbrowser.link"
 			return applyUnixFSv12025(c)
