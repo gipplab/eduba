@@ -52,6 +52,6 @@ An invite code, the envelope next to the name of your node, starts that in both 
 
 ## More
 
-- [Eduba in detail](docs/eduba.md): how long a copy stays, a full storage, collaborating, trust, invite codes, running from source.
+- [Eduba in detail](docs/eduba.md): how long a copy stays, a full storage, collaborating, trust, invite codes, running from source or in Docker.
 - What Kubo does works here too, see the [README of Kubo](https://github.com/ipfs/kubo#readme).
 - Dual-licensed under [Apache 2.0](LICENSE-APACHE) and [MIT](LICENSE-MIT), as Kubo is.

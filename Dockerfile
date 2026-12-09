@@ -93,6 +93,9 @@ VOLUME $IPFS_PATH
 # The default logging level
 ENV GOLOG_LOG_LEVEL=""
 
+# A new repository is set up for Eduba
+ENV IPFS_PROFILE=eduba
+
 # Entrypoint initializes IPFS repo if needed and configures networking.
 # tini ensures proper signal handling and zombie process cleanup
 ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/start_ipfs"]

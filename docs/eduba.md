@@ -36,6 +36,27 @@ $ ipfs config profile apply eduba
 
 From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was added before keeps its CID.
 
+## Docker
+
+The image is built for amd64 and arm64:
+
+```console
+$ docker run -d --name eduba -v eduba:/data/ipfs -p 4001:4001 -p 4001:4001/udp -p 127.0.0.1:5001:5001 ghcr.io/gipplab/eduba
+```
+
+The same with Compose, from the [`docker-compose.yaml`](../docker-compose.yaml) of this repository:
+
+```console
+$ curl -O https://raw.githubusercontent.com/gipplab/eduba/master/docker-compose.yaml
+$ docker compose up -d
+```
+
+The UI is then at http://127.0.0.1:5001/eduba. A node in a container opens no browser.
+Port 5001 controls the node, so keep it bound to `127.0.0.1`.
+
+The first start sets the node up for Eduba: the image passes the `eduba` profile in `IPFS_PROFILE`. The data stays in the volume `eduba`.
+For the `ipfs` commands in this document, use `docker exec eduba ipfs`, or `docker compose exec eduba ipfs` with Compose.
+
 ## What it adds to Kubo
 
 - On-demand pinning, see [docs/experimental-features.md](experimental-features.md#on-demand-pinning). The [`eduba` profile](config.md#eduba-profile) enables it, sets `Provide.Strategy` to `pinned` and the target to 3 other copies.
@@ -53,6 +74,7 @@ From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was
 - An invite code, see below: `ipfs eduba invite`. It starts a collaboration in both directions with everyone who has it.
 - The launcher `bin/eduba`, with `bin/eduba.cmd` for a download on Windows. In a download it opens the UI in the browser, see [`EDUBA_BROWSER`](environment-variables.md#eduba_browser).
 - Downloads for macOS, Linux and Windows, see the [README](../README.md#install). `bin/eduba-dist` packs them. The workflow `.github/workflows/eduba-build.yml`, started by hand in the Actions tab, builds them, starts each one on its own platform and publishes them as a release.
+- An image for Docker, see [above](#docker). The workflow `.github/workflows/eduba-docker.yml`, started by hand in the Actions tab, builds it, starts it once and publishes it as `ghcr.io/gipplab/eduba`.
 
 ## How the UI maps to the node
 
