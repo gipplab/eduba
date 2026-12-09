@@ -41,6 +41,10 @@ var (
 	// invitedKey lists the nodes the invite brought in. Each is added once,
 	// so a collaboration that was ended is not started again.
 	invitedKey = datastore.NewKey("/eduba/invited")
+
+	// acceptedKey holds, by host, the invites of other nodes that this node
+	// accepted.
+	acceptedKey = datastore.NewKey("/eduba/accepted")
 )
 
 var (
@@ -53,8 +57,9 @@ var (
 var codeEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
 // An invite is a secret that a node, the host, hands to the people it wants
-// to collaborate with. A node that accepts it, a guest, collaborates with the
-// host, and the host collaborates with every guest in return.
+// to collaborate with. The host collaborates with every node that accepts
+// it, a guest. A guest collaborates with the host only if it is told to, as
+// with any other node.
 //
 // The secret itself is never published. Three values are derived from it:
 //
@@ -115,10 +120,10 @@ func ownInvite(ctx context.Context, ds datastore.Datastore, self peer.ID) (invit
 }
 
 // acceptedInvites returns the invites of other nodes that this node holds,
-// in a fixed order. Each is kept with the collaboration it started.
+// in a fixed order.
 func acceptedInvites(ctx context.Context, ds datastore.Datastore) ([]invite, error) {
 	results, err := ds.Query(ctx, query.Query{
-		Prefix: collaboratorsKey.String(),
+		Prefix: acceptedKey.String(),
 		Orders: []query.Order{query.OrderByKey{}},
 	})
 	if err != nil {
@@ -128,11 +133,8 @@ func acceptedInvites(ctx context.Context, ds datastore.Datastore) ([]invite, err
 	if err != nil {
 		return nil, err
 	}
-	var held []invite
+	held := make([]invite, 0, len(entries))
 	for _, entry := range entries {
-		if len(entry.Value) == 0 {
-			continue // a collaboration that started without an invite
-		}
 		host, err := peer.Decode(datastore.RawKey(entry.Key).BaseNamespace())
 		if err != nil {
 			return nil, err
@@ -185,9 +187,10 @@ func (c *Collaborators) Withdraw(ctx context.Context) error {
 	return c.clear(ctx, invitedKey)
 }
 
-// Accept starts collaborating with the node that handed out code and keeps
-// the invite, which the publisher then shows to that node. It returns that
-// node.
+// Accept keeps the invite that code stands for, which the publisher then
+// shows to the node that handed it out, and remembers that node. It returns
+// that node, which collaborates with this one once it has seen the invite.
+// This node does not collaborate with it for that.
 func (c *Collaborators) Accept(ctx context.Context, code string) (peer.ID, error) {
 	inv, err := parseInvite(code)
 	if err != nil {
@@ -196,44 +199,55 @@ func (c *Collaborators) Accept(ctx context.Context, code string) (peer.ID, error
 	if err := c.other(ctx, inv.host); err != nil {
 		return "", err
 	}
-	state, err := c.confirmed(ctx, inv)
-	if err != nil {
+	if err := c.confirmed(ctx, inv); err != nil {
 		return "", err
 	}
-	if err := c.ds.Put(ctx, collaboratorsKey.ChildString(inv.host.String()), inv.secret); err != nil {
+	if err := c.ds.Put(ctx, peersKey.ChildString(inv.host.String()), nil); err != nil {
 		return "", err
 	}
-	return inv.host, c.join(ctx, inv.host, state)
+	return inv.host, c.ds.Put(ctx, acceptedKey.ChildString(inv.host.String()), inv.secret)
 }
 
-// confirmed returns the state of the host once it shows the seal of inv. A
-// state without it does not settle that the invite was withdrawn: the host
-// may not have published a new one yet, or an older state was read.
-func (c *Collaborators) confirmed(ctx context.Context, inv invite) (State, error) {
+// confirmed returns once the host shows the seal of inv. A state without it
+// does not settle that the invite was withdrawn: the host may not have
+// published a new one yet, or an older state was read.
+func (c *Collaborators) confirmed(ctx context.Context, inv invite) error {
 	deadline := time.Now().Add(confirmTimeout)
 	for {
 		state, err := c.read(ctx, inv.host)
 		if err != nil {
-			return State{}, err
+			return err
 		}
 		if hmac.Equal(state.Invite, inv.seal()) {
-			return state, nil
+			return nil
 		}
 		if time.Now().After(deadline) {
-			return State{}, ErrInviteUnconfirmed
+			return ErrInviteUnconfirmed
 		}
 		select {
 		case <-ctx.Done():
-			return State{}, ctx.Err()
+			return ctx.Err()
 		case <-time.After(confirmInterval):
 		}
 	}
 }
 
-// release stops announcing that this node holds inv. The publisher drops the
-// proof by itself, with the collaboration that kept the invite.
-func (c *Collaborators) release(ctx context.Context, inv invite) error {
-	meeting := fileOf(inv.meeting())
+// giveBack lets go of the invite that this node accepted from host, if any,
+// and stops announcing that it holds one. The publisher drops the proof by
+// itself.
+func (c *Collaborators) giveBack(ctx context.Context, host peer.ID) error {
+	key := acceptedKey.ChildString(host.String())
+	secret, err := c.ds.Get(ctx, key)
+	if errors.Is(err, datastore.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := c.ds.Delete(ctx, key); err != nil {
+		return err
+	}
+	meeting := fileOf(invite{host: host, secret: secret}.meeting())
 	_, pinned, err := c.api.Pin().IsPinned(ctx, meeting)
 	if err != nil || !pinned {
 		return err

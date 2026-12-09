@@ -48,7 +48,7 @@ An outline is a copy that is still needed.
 
 Other nodes show what they hold.
 Take single files from them, or collaborate with a node, the two rings, and replicate everything it adds.
-An invite code, the envelope next to the name of your node, starts that in both directions with everyone you pass it to.
+With an invite code, the envelope next to the name of your node, your node collaborates with everyone who accepts it.
 
 ## More
 

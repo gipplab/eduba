@@ -71,7 +71,7 @@ For the `ipfs` commands in this document, use `docker exec eduba ipfs`, or `dock
 - A list of other nodes that stay in view until they are forgotten: `ipfs eduba peer`.
 - Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`. A file that a collaborator stops listing waits before it goes: `ipfs eduba unlisted` and [`Eduba.DropDelay`](config.md#edubadropdelay).
 - Trust in selected collaborators, see below: `ipfs eduba trust`. It extends a collaboration to the files that node took from others.
-- An invite code, see below: `ipfs eduba invite`. It starts a collaboration in both directions with everyone who has it.
+- An invite code, see below: `ipfs eduba invite`. With it this node collaborates with everyone who accepts it.
 - The launcher `bin/eduba`, with `bin/eduba.cmd` for a download on Windows. In a download it opens the UI in the browser, see [`EDUBA_BROWSER`](environment-variables.md#eduba_browser).
 - Downloads for macOS, Linux and Windows, see the [README](../README.md#install). `bin/eduba-dist` packs them. The workflow `.github/workflows/eduba-build.yml`, started by hand in the Actions tab, builds them, starts each one on its own platform and publishes them as a release.
 - An image for Docker, see [above](#docker). The workflow `.github/workflows/eduba-docker.yml`, started by hand in the Actions tab, builds it, starts it once and publishes it as `ghcr.io/gipplab/eduba`.
@@ -99,8 +99,8 @@ An outlined icon is a copy that is still needed: fewer than `OnDemandPinning.Rep
 A dim outline is a copy the node does not know about: it has not asked the network yet, or got no answer.
 
 "Other nodes" lists the visible nodes that were found, and the nodes that were added by their peer ID, `ipfs eduba peer add`.
-The same field takes the invite code of another node, `ipfs eduba invite accept`.
-An added node stays listed, also while it cannot be reached, until its cross forgets it.
+The same field takes the invite code of another node, `ipfs eduba invite accept`. That node then collaborates with this one. This node collaborates with it only once its two rings are clicked.
+An added node stays listed, also while it cannot be reached, until its cross forgets it. That also gives back an invite code that was accepted from it.
 A file of another node that is added from there is registered like any other, with `--from` set to that node.
 The two rings on a node start a collaboration, `ipfs eduba collab add`. Its cross then ends the collaboration first.
 On a collaborator three rings take their place. They trust that node further, `ipfs eduba trust add`, and turn gold: this node then also replicates what that node took from others. Such a file names both nodes, as in "third via host", and a click copies the peer ID of the first.
@@ -217,8 +217,8 @@ Ending the collaboration ends the trust as well.
 
 ## Invite code
 
-A collaboration goes one way. A node that collaborates with yours replicates your files, and yours does nothing for it until you start a collaboration with it yourself.
-An invite code starts both at once, for everyone you pass it to:
+A collaboration goes one way: your node replicates the files of another node, and that node does nothing for yours.
+An invite code offers this to everyone you pass it to. Your node collaborates with every node that accepts the code, without asking you again:
 
 ```console
 $ ipfs eduba invite new
@@ -231,10 +231,10 @@ And on the other node:
 $ ipfs eduba invite accept eduba1...
 ```
 
-- The node that accepts the code collaborates with yours at once.
-- Your node finds it within about 5 minutes and collaborates in return, without asking you. `ipfs eduba invite welcome` looks at once.
+- Your node finds a node that accepted the code within about 5 minutes and collaborates with it. `ipfs eduba invite welcome` looks at once.
+- The other node does not collaborate with yours for that. It starts that itself if it wants to: with the two rings in its UI, or with `ipfs eduba collab add`.
 - A node is taken in once. After you ended its collaboration, the code does not bring it back.
-- The other node keeps the code with its collaboration, and gives it back when it ends the collaboration.
+- The other node has yours in its list of other nodes and keeps the code with it. It gives the code back when it forgets your node, `ipfs eduba peer rm`.
 
 A node has no code until it is given one. Without a code nobody is added this way.
 

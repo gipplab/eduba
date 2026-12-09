@@ -595,19 +595,17 @@ async function untrust (id) {
   })
 }
 
-// An invite code starts a collaboration with the node that handed it out,
-// which collaborates in return. Resolves with that node, or with nothing
-// when the user declines.
+// With an invite code the node that handed it out collaborates with this
+// one. Resolves with that node, or with nothing when the user declines.
 async function accept (code) {
   const question = `Accept this invite?
 
-This device will collaborate with the node that sent it: it replicates every file that node adds, now and later, without asking you again. That node does the same with your files.
+The node that sent it will collaborate with this device: it replicates every file you add, now and later.
 
-You can remove single files afterwards and end the collaboration at any time.`
+This device does not replicate the files of that node. To do that as well, start a collaboration with it yourself.`
   if (!await ask(question, [['', 'Cancel'], ['ok', 'Accept']])) return ''
 
   const [host] = await api('eduba/invite/accept', { arg: code, timeout: '120s' })
-  collaborators.add(host.ID)
   return host.ID
 }
 
@@ -625,7 +623,7 @@ function showInvite () {
 async function createInvite () {
   const question = `Create an invite code?
 
-Whoever has the code can collaborate with this node, and this device then collaborates with them without asking you again: it replicates every file they add, now and later.
+This device collaborates with everyone who accepts the code, without asking you again: it replicates every file they add, now and later. They replicate your files only if they start a collaboration themselves.
 
 One code serves everyone you pass it to, so pass it only to people you trust. You can withdraw it and end any collaboration at any time.`
   if (!await ask(question, [['', 'Cancel'], ['ok', 'Create code']])) return

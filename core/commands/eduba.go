@@ -32,8 +32,8 @@ IPNS name and pins a marker file. Other nodes find it among the providers of
 that file and read the list by its peer ID.
 
 A node that collaborates with another registers everything the other one
-publishes for on-demand pinning, now and whenever the list changes. An
-invite code starts a collaboration in both directions.
+publishes for on-demand pinning, now and whenever the list changes. With an
+invite code a node collaborates with everyone who accepts it.
 `,
 	},
 	Subcommands: map[string]*cmds.Command{
@@ -299,8 +299,9 @@ var edubaPeerRmCmd = &cmds.Command{
 	Helptext: cmds.HelpText{
 		Tagline: "Forget a node.",
 		ShortDescription: `
-Takes the node off the list of other nodes. A collaboration with it has to be
-ended first, with 'ipfs eduba collab rm'.
+Takes the node off the list of other nodes and gives back the invite code
+that was accepted from it. A collaboration with it has to be ended first,
+with 'ipfs eduba collab rm'.
 `,
 	},
 	Arguments: []cmds.Argument{
@@ -559,9 +560,9 @@ var edubaInviteCmd = &cmds.Command{
 	Helptext: cmds.HelpText{
 		Tagline: "Manage the invite code of this node.",
 		ShortDescription: `
-An invite code starts a collaboration in both directions. A node that accepts
-it collaborates with this node, and this node collaborates with it in return,
-without asking again.
+This node collaborates with every node that accepts its invite code, without
+asking again. A node that accepts the code does not collaborate with this
+node for that. It starts that itself, as with any other node.
 
 One code serves everyone it is passed to. Whoever has it can make this node
 replicate what they publish, so hand it out as carefully as you would start a
@@ -653,16 +654,18 @@ var edubaInviteAcceptCmd = &cmds.Command{
 	Helptext: cmds.HelpText{
 		Tagline: "Accept the invite code of another node.",
 		ShortDescription: `
-Collaborates with the node that handed out the code, as 'ipfs eduba collab
-add' does, and prints its peer ID. That node finds this one within minutes
-and collaborates in return.
+Shows the node that handed out the code that this node has it, and prints
+the peer ID of that node. It finds this node within minutes and collaborates
+with it. This node does not collaborate in return: 'ipfs eduba collab add'
+starts that.
 
 The code has to be the one that node shows in what it publishes. This node
 looks for half a minute before it gives up: a new code takes a moment to be
-published, and a withdrawn one never is. Nothing is started with a code that
-is not confirmed.
+published, and a withdrawn one never is. A code that is not confirmed is not
+kept.
 
-The code is kept with the collaboration. 'ipfs eduba collab rm' ends both.
+The node that handed out the code is added to the list of other nodes, and
+the code is kept with it. 'ipfs eduba peer rm' gives the code back.
 `,
 	},
 	Arguments: []cmds.Argument{
@@ -670,7 +673,7 @@ The code is kept with the collaboration. 'ipfs eduba collab rm' ends both.
 	},
 	Type: EdubaNodeOutput{},
 	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
-		collaborators, err := edubaReplicating(req, env)
+		collaborators, err := edubaCollaborators(req, env)
 		if err != nil {
 			return err
 		}

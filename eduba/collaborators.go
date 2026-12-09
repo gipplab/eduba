@@ -122,8 +122,8 @@ func (c *Collaborators) other(ctx context.Context, id peer.ID) error {
 	return nil
 }
 
-// Forget takes id off the list of other nodes. A collaboration has to be
-// ended first.
+// Forget takes id off the list of other nodes and gives back the invite
+// that this node accepted from it. A collaboration has to be ended first.
 func (c *Collaborators) Forget(ctx context.Context, id peer.ID) error {
 	collaborating, err := c.ds.Has(ctx, collaboratorsKey.ChildString(id.String()))
 	if err != nil {
@@ -131,6 +131,9 @@ func (c *Collaborators) Forget(ctx context.Context, id peer.ID) error {
 	}
 	if collaborating {
 		return fmt.Errorf("%s: %w", id, ErrCollaborating)
+	}
+	if err := c.giveBack(ctx, id); err != nil {
+		return err
 	}
 	return c.ds.Delete(ctx, peersKey.ChildString(id.String()))
 }
@@ -160,16 +163,8 @@ func (c *Collaborators) join(ctx context.Context, id peer.ID, state State) error
 	if err := c.ds.Put(ctx, peersKey.ChildString(id.String()), nil); err != nil {
 		return err
 	}
-	key := collaboratorsKey.ChildString(id.String())
-	joined, err := c.ds.Has(ctx, key)
-	if err != nil {
+	if err := c.ds.Put(ctx, collaboratorsKey.ChildString(id.String()), nil); err != nil {
 		return err
-	}
-	// a collaborator keeps the invite that this node accepted from it
-	if !joined {
-		if err := c.ds.Put(ctx, key, nil); err != nil {
-			return err
-		}
 	}
 	return c.mirror(ctx, id, state)
 }
@@ -356,17 +351,16 @@ func (c *Collaborators) Trusted(ctx context.Context) ([]peer.ID, error) {
 	return c.ids(ctx, trustedKey)
 }
 
-// Remove ends the collaboration with id and the trust in it, and gives back
-// the invite that this node accepted from id. With prune it also removes
-// every file that was taken from id.
+// Remove ends the collaboration with id and the trust in it. With prune it
+// also removes every file that was taken from id.
 func (c *Collaborators) Remove(ctx context.Context, id peer.ID, prune bool) error {
 	key := collaboratorsKey.ChildString(id.String())
-	secret, err := c.ds.Get(ctx, key)
-	if errors.Is(err, datastore.ErrNotFound) {
-		return fmt.Errorf("%s: %w", id, ErrNotCollaborating)
-	}
+	collaborating, err := c.ds.Has(ctx, key)
 	if err != nil {
 		return err
+	}
+	if !collaborating {
+		return fmt.Errorf("%s: %w", id, ErrNotCollaborating)
 	}
 	if err := c.ds.Delete(ctx, key); err != nil {
 		return err
@@ -377,11 +371,6 @@ func (c *Collaborators) Remove(ctx context.Context, id peer.ID, prune bool) erro
 	// what is kept of its files no longer waits to be let go
 	if err := c.clear(ctx, unlistedKey.ChildString(id.String())); err != nil {
 		return err
-	}
-	if len(secret) > 0 {
-		if err := c.release(ctx, invite{host: id, secret: secret}); err != nil {
-			return err
-		}
 	}
 	if !prune {
 		return nil

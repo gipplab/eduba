@@ -101,7 +101,7 @@ func TestOwnInvite(t *testing.T) {
 	assert.Equal(t, invite{host: self, secret: []byte("sixteen byte key")}, own)
 }
 
-// The invites a node accepted are the collaborations that keep a secret.
+// The invites a node accepted do not depend on whom it collaborates with.
 func TestAcceptedInvites(t *testing.T) {
 	ctx := t.Context()
 	ds := datastore.NewMapDatastore()
@@ -110,9 +110,9 @@ func TestAcceptedInvites(t *testing.T) {
 		first, second = second, first
 	}
 
-	require.NoError(t, ds.Put(ctx, collaboratorsKey.ChildString(second.host.String()), second.secret))
+	require.NoError(t, ds.Put(ctx, acceptedKey.ChildString(second.host.String()), second.secret))
 	require.NoError(t, ds.Put(ctx, collaboratorsKey.ChildString(test.RandPeerIDFatal(t).String()), nil))
-	require.NoError(t, ds.Put(ctx, collaboratorsKey.ChildString(first.host.String()), first.secret))
+	require.NoError(t, ds.Put(ctx, acceptedKey.ChildString(first.host.String()), first.secret))
 
 	held, err := acceptedInvites(ctx, ds)
 	require.NoError(t, err)

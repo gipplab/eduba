@@ -457,7 +457,7 @@ func TestEdubaInvite(t *testing.T) {
 		return node.RunIPFS("eduba", "collab", "ls").Stdout.Trimmed()
 	}
 
-	t.Run("a node that accepts the code and its host collaborate with each other", func(t *testing.T) {
+	t.Run("the host collaborates with a node that accepts the code, and only the host", func(t *testing.T) {
 		t.Parallel()
 		var code string
 		host, guest, ofGuest := start(t, func(host *harness.Node) {
@@ -470,8 +470,11 @@ func TestEdubaInvite(t *testing.T) {
 			accepted := guest.RunIPFS("eduba", "invite", "accept", code)
 			assert.Equal(ct, hostID, accepted.Stdout.Trimmed(), accepted.Stderr.String())
 		}, 2*time.Minute, time.Second)
-		assert.Equal(t, hostID, collaborators(guest))
-		assert.Contains(t, guest.IPFS("pin", "ondemand", "ls").Stdout.String(), "from="+hostID)
+		// the guest has the host in its list and takes nothing from it
+		taken := func() string { return guest.IPFS("pin", "ondemand", "ls").Stdout.String() }
+		assert.Empty(t, collaborators(guest))
+		assert.Equal(t, hostID, guest.IPFS("eduba", "peer", "ls").Stdout.Trimmed())
+		assert.NotContains(t, taken(), "from="+hostID)
 
 		// the daemon looks for guests every few minutes, the command at once
 		require.EventuallyWithT(t, func(ct *assert.CollectT) {
@@ -487,10 +490,15 @@ func TestEdubaInvite(t *testing.T) {
 		assert.Empty(t, host.IPFS("eduba", "invite", "welcome").Stdout.Trimmed())
 		assert.Empty(t, collaborators(host))
 
-		// the guest gives the code back with the collaboration
+		// the guest collaborates with the host once it is told to
+		guest.IPFS("eduba", "collab", "add", hostID)
+		assert.Contains(t, taken(), "from="+hostID)
+
+		// the guest keeps the code until it forgets the host
 		pins := func() string { return guest.IPFS("pin", "ls", "--names").Stdout.String() }
-		assert.Contains(t, pins(), "eduba:invite")
 		guest.IPFS("eduba", "collab", "rm", hostID)
+		assert.Contains(t, pins(), "eduba:invite")
+		guest.IPFS("eduba", "peer", "rm", hostID)
 		assert.NotContains(t, pins(), "eduba:invite")
 	})
 
@@ -520,7 +528,7 @@ func TestEdubaInvite(t *testing.T) {
 			refused := guest.RunIPFS("eduba", "invite", "accept", code)
 			assert.Contains(ct, refused.Stderr.String(), "not confirmed")
 		}, 3*time.Minute, time.Second)
-		assert.Empty(t, collaborators(guest))
+		assert.Empty(t, guest.IPFS("eduba", "peer", "ls").Stdout.Trimmed())
 
 		assert.Empty(t, host.IPFS("eduba", "invite", "welcome").Stdout.Trimmed())
 		assert.Empty(t, collaborators(host))
