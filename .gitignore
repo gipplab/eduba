@@ -40,3 +40,6 @@ docs/examples/go-ipfs-as-a-library/example-folder/Qm*
 /parts
 /stage
 /prime
+
+# archives from bin/eduba-dist
+/dist

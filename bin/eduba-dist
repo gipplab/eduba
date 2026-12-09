@@ -1,0 +1,29 @@
+#!/bin/sh
+# Packs Eduba for download into dist/, one archive per platform:
+# the node, its launcher, EDUBA.md and the licenses.
+# Builds the platforms given as arguments, as in "bin/eduba-dist linux-arm64", or all without any.
+set -e
+cd "$(dirname "$0")/.."
+[ $# -gt 0 ] || set -- darwin-arm64 darwin-amd64 linux-amd64 linux-arm64 windows-amd64
+
+for platform; do
+	rm -rf dist/eduba "dist/eduba-$platform".*
+	mkdir -p dist/eduba
+	cp EDUBA.md LICENSE LICENSE-APACHE LICENSE-MIT dist/eduba
+	GOOS="${platform%-*}" GOARCH="${platform#*-}" CGO_ENABLED=0 make build
+	# make writes cmd/ipfs/ipfs for every platform. Moving it keeps a binary
+	# for another platform out of the source tree.
+	case "$platform" in
+	windows-*)
+		mv cmd/ipfs/ipfs dist/eduba/ipfs.exe
+		cp bin/eduba.cmd dist/eduba
+		(cd dist && zip -qr "eduba-$platform.zip" eduba)
+		;;
+	*)
+		mv cmd/ipfs/ipfs dist/eduba
+		cp bin/eduba dist/eduba
+		tar -czf "dist/eduba-$platform.tar.gz" -C dist eduba
+		;;
+	esac
+done
+rm -rf dist/eduba

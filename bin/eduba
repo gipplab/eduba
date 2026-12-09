@@ -1,8 +1,14 @@
 #!/bin/sh
 # Starts an Eduba node. The node keeps its data in $EDUBA_PATH (default ~/.eduba).
+# A download has the ipfs binary next to this script. The source tree builds it on first use.
 set -e
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")"
 export IPFS_PATH="${EDUBA_PATH:-$HOME/.eduba}"
-[ -x cmd/ipfs/ipfs ] || make build
-[ -e "$IPFS_PATH/config" ] || cmd/ipfs/ipfs init --profile eduba
-exec cmd/ipfs/ipfs daemon "$@"
+ipfs=./ipfs
+if [ ! -x "$ipfs" ]; then
+	cd ..
+	ipfs=cmd/ipfs/ipfs
+	[ -x "$ipfs" ] || make build
+fi
+[ -e "$IPFS_PATH/config" ] || "$ipfs" init --profile eduba
+exec "$ipfs" daemon "$@"
