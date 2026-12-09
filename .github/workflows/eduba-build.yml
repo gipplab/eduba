@@ -19,18 +19,22 @@ defaults:
 
 jobs:
   build:
+    strategy:
+      matrix:
+        platform: [darwin-arm64, darwin-amd64, linux-amd64, linux-arm64, windows-amd64]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: 'go.mod'
-      - run: bin/eduba-dist
+      - run: bin/eduba-dist ${{ matrix.platform }}
+      # One artifact per platform: the archive as it is, under its own name.
       - uses: actions/upload-artifact@v7
         with:
-          name: eduba
-          path: dist/
+          path: dist/eduba-${{ matrix.platform }}.${{ startsWith(matrix.platform, 'windows') && 'zip' || 'tar.gz' }}
+          archive: false
           if-no-files-found: error
 
   start:
@@ -39,30 +43,32 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { platform: darwin-arm64, os: macos-latest }
-          - { platform: darwin-amd64, os: macos-26-intel }
-          - { platform: linux-amd64, os: ubuntu-latest }
-          - { platform: linux-arm64, os: ubuntu-24.04-arm }
-          - { platform: windows-amd64, os: windows-latest }
+          - { archive: eduba-darwin-arm64.tar.gz, os: macos-latest }
+          - { archive: eduba-darwin-amd64.tar.gz, os: macos-26-intel }
+          - { archive: eduba-linux-amd64.tar.gz, os: ubuntu-latest }
+          - { archive: eduba-linux-arm64.tar.gz, os: ubuntu-24.04-arm }
+          - { archive: eduba-windows-amd64.zip, os: windows-latest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:
+      # Kept as a file: the download would unpack the zip for Windows.
       - uses: actions/download-artifact@v8
         with:
-          name: eduba
+          name: ${{ matrix.archive }}
+          skip-decompress: true
       - name: Unpack
         run: |
-          case ${{ matrix.platform }} in
-            windows-*) unzip -q eduba-${{ matrix.platform }}.zip ;;
-            *) tar -xzf eduba-${{ matrix.platform }}.tar.gz ;;
+          case ${{ matrix.archive }} in
+            *.zip) unzip -q ${{ matrix.archive }} ;;
+            *) tar -xzf ${{ matrix.archive }} ;;
           esac
       # Offline, so that the test node stays off the network.
       - name: Start the node and load the UI
         env:
           EDUBA_PATH: ${{ runner.temp }}/eduba-data
         run: |
-          case ${{ matrix.platform }} in
-            windows-*) cmd //c 'eduba\eduba.cmd --offline' & ;;
+          case ${{ matrix.archive }} in
+            *.zip) cmd //c 'eduba\eduba.cmd --offline' & ;;
             *) eduba/eduba --offline & ;;
           esac
           curl --silent --show-error --fail --retry 30 --retry-delay 2 --retry-all-errors \
@@ -82,7 +88,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: eduba
+          pattern: eduba-*
+          merge-multiple: true
+          skip-decompress: true
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
