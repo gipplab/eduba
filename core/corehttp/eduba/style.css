@@ -17,6 +17,8 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* the field a text is copied out of: on the page, out of sight */
+.unseen { position: fixed; top: 0; left: 0; opacity: 0; }
 
 body {
   margin: 0;
@@ -256,4 +258,5 @@ body.dropping #drop { border-color: var(--gold); color: var(--ink); }
   tr.inside { grid-template-columns: 1fr auto auto; padding: 6px 0; }
   .inside td:empty { display: none; }
   .inside .name { grid-column: auto; }
+  .inside .actions { grid-column: 3; }
 }

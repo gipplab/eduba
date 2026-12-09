@@ -1,6 +1,6 @@
 import { api, stream, upload } from './api.js'
 import { $, el, icon, action, copy, copyOnClick, ask, askName } from './dom.js'
-import { parseLink, shareLink } from './links.js'
+import { gatewayURL, parseLink, shareLink } from './links.js'
 
 const LIVE_TTL = 2 * 60 * 1000
 const MORE_TTL = 60 * 60 * 1000
@@ -27,7 +27,7 @@ let self = '' // peer ID of this node
 let alias = '' // the name this node gives itself
 let invite = '' // the invite code of this node, empty without one
 let target = 5 // other copies a file should have, until the config is read
-let gateway = ''
+let gateway = '' // where this browser reaches the gateway of the node, empty if it cannot
 let shareGateway = '' // host of the public gateway for copied links
 let step = SIZES.find((size) => size === Number(window.localStorage.getItem(SIZE_KEY))) ?? SIZES[0] // entries a list shows at a time
 let files = []
@@ -88,13 +88,25 @@ function size (n) {
   return `${n < 10 && i > 0 ? n.toFixed(1) : Math.round(n)} ${units[i]}`
 }
 
-function openLink (path, name) {
+// A file opens under its name, a folder as the list of what it holds.
+function openLink (path, name, folder) {
   const open = action('a', 'open', 'Open')
   const encoded = path.split('/').map(encodeURIComponent).join('/')
-  open.href = `${gateway}${encoded}?filename=${encodeURIComponent(name)}`
+  open.href = `${gateway}${encoded}${folder ? '/' : `?filename=${encodeURIComponent(name)}`}`
   open.target = '_blank'
   open.rel = 'noopener'
   return open
+}
+
+// What every entry offers, a file or a folder, wherever it is listed.
+function links (path, name, folder) {
+  const actions = el('td', 'actions')
+  if (gateway) actions.append(openLink(path, name, folder))
+  const copy = action('button', 'link', 'Copy link')
+  copy.append(icon('done'))
+  copyOnClick(copy, () => shareLink(shareGateway, path))
+  actions.append(copy)
+  return actions
 }
 
 function copies (view) {
@@ -243,15 +255,11 @@ function row (file) {
   const count = el('td')
   count.append(copies(view))
 
-  const actions = el('td', 'actions')
-  if (gateway && !folder) actions.append(openLink(path, view.name))
-  const copy = action('button', 'link', 'Copy link')
-  copy.append(icon('done'))
-  copyOnClick(copy, () => shareLink(shareGateway, file.Cid))
+  const actions = links(path, view.name, folder)
   const remove = action('button', 'remove', 'Remove')
   remove.classList.add('quiet')
   remove.onclick = () => removeFile(file, view)
-  actions.append(copy, remove)
+  actions.append(remove)
 
   tr.append(nameCell(view.name, folder && path, 0), sourceCell(file), count, actions)
   return folder && opened.has(path) ? [tr, ...inside(path, 1)] : [tr]
@@ -268,8 +276,7 @@ function inside (path, depth) {
     const child = `${path}/${entry.Name}`
     const folder = entry.Type === 1
     const tr = el('tr', 'inside')
-    const actions = el('td', 'actions')
-    if (gateway && !folder) actions.append(openLink(child, entry.Name))
+    const actions = links(child, entry.Name, folder)
     tr.append(nameCell(entry.Name, folder && child, depth), el('td', 'note', folder ? '' : size(entry.Size)), actions)
     rows.push(tr)
     if (folder && opened.has(child)) rows.push(...inside(child, depth + 1))
@@ -361,8 +368,7 @@ function offered (id, file) {
   else if (left) note = 'removed by you'
   else if (file.From) note = `from ${nodeName(file.From)}`
 
-  const actions = el('td', 'actions')
-  if (gateway && !folder) actions.append(openLink(path, name))
+  const actions = links(path, name, folder)
   if (!own) {
     const take = action('button', 'replicate', left ? 'Take on again' : 'Add to your files')
     take.onclick = () => takeOn(id, file)
@@ -781,11 +787,7 @@ async function loadConfig () {
   target = config.OnDemandPinning?.ReplicationTargetMin ?? target
 
   const address = [].concat(config.Addresses?.Gateway || [])[0] || ''
-  const match = address.match(/^\/ip[46]\/([^/]+)\/tcp\/(\d+)/)
-  if (match && match[2] !== '0') {
-    const host = match[1].includes(':') ? `[${match[1]}]` : match[1].replace('0.0.0.0', '127.0.0.1')
-    gateway = `http://${host}:${match[2]}`
-  }
+  gateway = gatewayURL(address, window.location.hostname)
 
   $('invisible').hidden = Boolean(config.Eduba?.Visible)
   alias = config.Eduba?.Alias || ''

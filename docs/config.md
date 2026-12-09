@@ -1322,7 +1322,7 @@ Type: `string`
 
 ### `Eduba.ShareGateway`
 
-The host of the public [subdomain gateway](https://specs.ipfs.tech/http-gateways/subdomain-gateway/) that links copied in the Eduba UI go through, such as `inbrowser.link` or `dweb.link`. A copied link then reads `https://<CID>.ipfs.<host>` and opens in any browser, also where no IPFS node runs.
+The host of the public [subdomain gateway](https://specs.ipfs.tech/http-gateways/subdomain-gateway/) that links copied in the Eduba UI go through, such as `inbrowser.link` or `dweb.link`. A copied link then reads `https://<CID>.ipfs.<host>`, with the path behind it for an entry inside a folder, and opens in any browser, also where no IPFS node runs.
 
 The node itself never contacts this host. The option only decides what the "Copy link" button writes, and whoever opens such a link fetches the file through that gateway. A CID that does not fit into a host name, such as a CIDv0, is linked as `https://<host>/ipfs/<CID>`, which a subdomain gateway redirects.
 

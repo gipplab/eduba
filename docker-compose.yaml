@@ -13,5 +13,7 @@ services:
       - 4001:4001/udp
       # The UI and the RPC API. It controls the node, so only this machine reaches it.
       - 127.0.0.1:5001:5001
+      # The gateway, which "Open" in the UI leads to.
+      - 127.0.0.1:8080:8080
 volumes:
   eduba:

@@ -41,7 +41,7 @@ From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was
 The image is built for amd64 and arm64:
 
 ```console
-$ docker run -d --name eduba -v eduba:/data/ipfs -p 4001:4001 -p 4001:4001/udp -p 127.0.0.1:5001:5001 ghcr.io/gipplab/eduba
+$ docker run -d --name eduba -v eduba:/data/ipfs -p 4001:4001 -p 4001:4001/udp -p 127.0.0.1:5001:5001 -p 127.0.0.1:8080:8080 ghcr.io/gipplab/eduba
 ```
 
 The same with Compose, from the [`docker-compose.yaml`](../docker-compose.yaml) of this repository:
@@ -52,10 +52,35 @@ $ docker compose up -d
 ```
 
 The UI is then at http://127.0.0.1:5001/eduba. A node in a container opens no browser.
-Port 5001 controls the node, so keep it bound to `127.0.0.1`.
+Port 5001 controls the node, so keep it bound to `127.0.0.1`. Port 8080 is the gateway of the node, which "Open" in the UI leads to.
 
 The first start sets the node up for Eduba: the image passes the `eduba` profile in `IPFS_PROFILE`. The data stays in the volume `eduba`.
 For the `ipfs` commands in this document, use `docker exec eduba ipfs`, or `docker compose exec eduba ipfs` with Compose.
+
+## From another machine
+
+The UI is served on the RPC port, which controls the node and asks for no password. That is why only the machine the node runs on reaches it.
+
+The safe way to it from another machine is a tunnel. For a node on a machine called `pi`:
+
+```console
+$ ssh -L 5001:127.0.0.1:5001 -L 8080:127.0.0.1:8080 pi
+```
+
+The UI is then at http://127.0.0.1:5001/eduba on the machine that runs `ssh`. The second port is the gateway of the node, which "Open" leads to.
+The node accepts the UI only under its own port number, so both ports have to be free on that machine: stop a node that runs there first.
+
+On a network where every device is trusted, the node can answer without a tunnel. Have the RPC API and the gateway listen on the network, and allow the address the UI is opened by in [`API.HTTPHeaders`](config.md#apihttpheaders), here `192.168.1.20`:
+
+```console
+$ ipfs config Addresses.API /ip4/0.0.0.0/tcp/5001
+$ ipfs config Addresses.Gateway /ip4/0.0.0.0/tcp/8080
+$ ipfs config --json API.HTTPHeaders.Access-Control-Allow-Origin '["http://192.168.1.20:5001"]'
+```
+
+A node in a container listens on the network already. There the two ports are published without `127.0.0.1:` in front, and only the third command is needed.
+After a restart the UI is at http://192.168.1.20:5001/eduba, and every device on that network controls the node.
+"Open" then leads to the gateway under the address the UI was opened by. While the gateway listens on the node alone, a UI that was opened from another machine shows no "Open".
 
 ## What it adds to Kubo
 
@@ -90,8 +115,10 @@ A list shows its first 10 entries, and "Show more" at its end adds as many again
 With more than 10 files a field above the list finds the files of this node: by a part of their name, by six or more characters of their CID, or by a link to them.
 The page asks the node about copies and folders only for the entries it shows, so "Check now" counts the copies of those. It also has the node check them again, `ipfs pin ondemand check`, so that the count stays after the page is loaded anew.
 
+Every entry has two links: a file and a folder, what is in a folder, and the entries of another node.
+"Open" shows it through the gateway of this node, a folder as the list of what it holds.
 "Copy link" gives a link through the public gateway in [`Eduba.ShareGateway`](config.md#edubasharegateway), which opens in any browser. Without a gateway it is an `ipfs://` link.
-A link carries no file name, so the UI asks for one when a file is added by its link.
+The link to an entry inside a folder leads through that folder and ends with the name of the entry. Any other link carries no file name, so the UI asks for one when a file is added by its link.
 
 Next to the name of a file is the name of the node it came from, which for a file that was added here is this node. A click on it copies the peer ID of that node.
 The first icon is this device, the others are copies on other nodes. As many are drawn as `OnDemandPinning.ReplicationTargetMin` asks for, and a plus stands for more.

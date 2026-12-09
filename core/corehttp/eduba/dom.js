@@ -44,10 +44,26 @@ export function action (tag, name, label) {
   return node
 }
 
+// Browsers give a page the clipboard only on the device it came from or over
+// HTTPS. A page that was reached another way copies out of a field.
+function write (text) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text)
+  const focused = document.activeElement
+  const field = el('textarea', 'unseen')
+  field.value = text
+  field.readOnly = true
+  document.body.append(field)
+  field.select()
+  const copied = document.execCommand('copy')
+  field.remove()
+  focused?.focus()
+  if (!copied) throw new Error('the browser did not copy')
+}
+
 // Copies a text and marks the button as copied for a moment. How that shows
 // is up to the stylesheet.
 export async function copy (button, text) {
-  await navigator.clipboard.writeText(text)
+  await write(text)
   button.classList.add('copied')
   setTimeout(() => button.classList.remove('copied'), 1500)
 }
