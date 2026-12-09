@@ -59,7 +59,7 @@ jobs:
       - name: Unpack
         run: |
           case ${{ matrix.archive }} in
-            *.zip) unzip -q ${{ matrix.archive }} ;;
+            *.zip) powershell -Command "Expand-Archive -Path ${{ matrix.archive }} -DestinationPath ." ;;
             *) tar -xzf ${{ matrix.archive }} ;;
           esac
       # Offline, so that the test node stays off the network, and without a browser.
