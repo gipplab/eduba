@@ -1,0 +1,96 @@
+# Builds the Eduba downloads, starts each one on its own platform and
+# publishes them as a release. Started by hand from the Actions tab.
+name: Eduba Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Publish the archives as a release'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: 'go.mod'
+      - run: bin/eduba-dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: eduba
+          path: dist/
+          if-no-files-found: error
+
+  start:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: darwin-arm64, os: macos-latest }
+          - { platform: darwin-amd64, os: macos-26-intel }
+          - { platform: linux-amd64, os: ubuntu-latest }
+          - { platform: linux-arm64, os: ubuntu-24.04-arm }
+          - { platform: windows-amd64, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: eduba
+      - name: Unpack
+        run: |
+          case ${{ matrix.platform }} in
+            windows-*) unzip -q eduba-${{ matrix.platform }}.zip ;;
+            *) tar -xzf eduba-${{ matrix.platform }}.tar.gz ;;
+          esac
+      # Offline, so that the test node stays off the network.
+      - name: Start the node and load the UI
+        env:
+          EDUBA_PATH: ${{ runner.temp }}/eduba-data
+        run: |
+          case ${{ matrix.platform }} in
+            windows-*) cmd //c 'eduba\eduba.cmd --offline' & ;;
+            *) eduba/eduba --offline & ;;
+          esac
+          curl --silent --show-error --fail --retry 30 --retry-delay 2 --retry-all-errors \
+            --output /dev/null http://127.0.0.1:5001/eduba/
+          export IPFS_PATH="$EDUBA_PATH"
+          eduba/ipfs version --all
+          eduba/ipfs shutdown
+          wait $!
+
+  release:
+    if: inputs.release
+    needs: [build, start]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: eduba
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: eduba-${{ github.run_number }}
+          GUIDE: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/EDUBA.md#install-a-download
+        run: |
+          gh release create "$TAG" eduba-* \
+            --target "${{ github.sha }}" \
+            --title "Eduba build ${{ github.run_number }}" \
+            --notes "Built from ${{ github.sha }}. [How to install and start it]($GUIDE)."

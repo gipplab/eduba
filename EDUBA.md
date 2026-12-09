@@ -6,7 +6,45 @@ A node keeps a copy of a file while too few others do, and lets go of it once en
 The name is Sumerian, *é-dub-ba*: the school where scribes kept texts alive by copying them.
 The signs 𒂍𒁾𒁀 in the UI are outlines from Noto Sans Cuneiform (SIL Open Font License).
 
-## Run
+## Install a download
+
+A download runs without Go and without the source. The [latest release](https://github.com/gipplab/eduba/releases/latest) has one archive per platform:
+
+| Platform          | Archive                     |
+|-------------------|-----------------------------|
+| macOS, Apple chip | `eduba-darwin-arm64.tar.gz` |
+| macOS, Intel chip | `eduba-darwin-amd64.tar.gz` |
+| Linux, x86-64     | `eduba-linux-amd64.tar.gz`  |
+| Linux, ARM        | `eduba-linux-arm64.tar.gz`  |
+| Windows           | `eduba-windows-amd64.zip`   |
+
+On macOS and Linux, unpack and start it in a terminal:
+
+```console
+$ cd ~/Downloads
+$ tar -xzf eduba-darwin-arm64.tar.gz
+$ eduba/eduba
+```
+
+On Windows, unpack the archive and double-click `eduba.cmd` in its `eduba` folder.
+
+The node creates its data in `.eduba` in your home folder (override with `EDUBA_PATH`) and runs until Ctrl+C or until its window is closed.
+The UI is at http://127.0.0.1:5001/eduba.
+Eduba uses the same ports as Kubo, so stop a running Kubo or IPFS Desktop first.
+To update, unpack a newer archive over the old one. The data stays.
+
+The builds are not signed, so the system may object to the first start:
+
+- macOS starts a build that was unpacked with `tar` as above. After a double click on the archive it refuses instead, because it cannot check the files for malicious software. Close that message with "Done" and remove the mark of the download: `xattr -dr com.apple.quarantine ~/Downloads/eduba`.
+- Windows may show "Windows protected your PC": choose "More info", then "Run anyway". When the firewall asks about `ipfs.exe`, allow it, so that other nodes can reach yours.
+
+The `ipfs` commands in this document work with a download too. Use the `ipfs` in the `eduba` folder and point it at the data of the node:
+
+```console
+$ IPFS_PATH=~/.eduba eduba/ipfs eduba collab ls
+```
+
+## Run from source
 
 ```console
 $ bin/eduba
@@ -40,7 +78,8 @@ From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was
 - Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`. A file that a collaborator stops listing waits before it goes: `ipfs eduba unlisted` and [`Eduba.DropDelay`](docs/config.md#edubadropdelay).
 - Trust in selected collaborators, see below: `ipfs eduba trust`. It extends a collaboration to the files that node took from others.
 - An invite code, see below: `ipfs eduba invite`. It starts a collaboration in both directions with everyone who has it.
-- The launcher `bin/eduba`.
+- The launcher `bin/eduba`, with `bin/eduba.cmd` for a download on Windows.
+- Downloads for macOS, Linux and Windows, see above. `bin/eduba-dist` packs them. The workflow `.github/workflows/eduba-build.yml`, started by hand in the Actions tab, builds them, starts each one on its own platform and publishes them as a release.
 
 ## How the UI maps to the node
 
