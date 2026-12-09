@@ -2,6 +2,7 @@ package ondemandpin
 
 import (
 	"testing"
+	"time"
 
 	"github.com/ipfs/go-cid"
 	peer "github.com/libp2p/go-libp2p/core/peer"
@@ -17,18 +18,33 @@ type node struct {
 	store   *Store
 	routing *mockRouting
 	disk    *mockPins
+	clock   *fakeClock
 	other   peer.ID // a node that content was taken from
 }
 
 func newNode(t *testing.T, limit uint64) *node {
 	t.Helper()
-	checker, store, r, p, _, _ := newTestChecker(t)
+	checker, store, r, p, clock, _ := newTestChecker(t)
 	p.limit = limit
 	checker.storage = p
 	checker.replicationMin, checker.replicationMax = 3, 3
 	checker.makeRoomEnabled = true
 	checker.CollectWith(p.collect)
-	return &node{Checker: checker, t: t, store: store, routing: r, disk: p, other: test.RandPeerIDFatal(t)}
+	return &node{Checker: checker, t: t, store: store, routing: r, disk: p, clock: clock, other: test.RandPeerIDFatal(t)}
+}
+
+// spare lets the node hold content that four other nodes hold as well, one
+// more than the target asks for.
+func (n *node) spare(name string, size uint64, from peer.ID) cid.Cid {
+	n.t.Helper()
+	c := n.hold(name, size, from, 4)
+	n.routing.setProviders(c, providers(4)...)
+	return c
+}
+
+// wait lets more time pass than any holder waits before it unpins.
+func (n *node) wait() {
+	n.clock.Advance(30 * 24 * time.Hour)
 }
 
 // hold lets the node hold content that it took from the given node, or added
@@ -278,6 +294,73 @@ func TestCheckerTrimsAboveTheLimit(t *testing.T) {
 	n.trim(ctx)
 	assert.True(t, n.holds(upload))
 	assert.True(t, n.holds(second))
+}
+
+// With a threshold the node keeps a copy that the network has to spare for as
+// long as it has room, however long the surplus lasts.
+func TestCheckerKeepsSurplusBelowTheThreshold(t *testing.T) {
+	for name, limit := range map[string]uint64{
+		"with room left":          100,
+		"without a storage limit": 0,
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := newNode(t, limit)
+			n.unpinThreshold = 70
+			spare := n.spare("spare", 60, n.other)
+
+			n.check(spare)
+			rec := mustGet(t, n.store, spare)
+			assert.Equal(t, "room-left", rec.LastResult)
+			assert.Zero(t, rec.UnpinAt, "no grace period runs while there is room")
+
+			n.wait()
+			n.check(spare)
+			assert.True(t, n.holds(spare))
+		})
+	}
+}
+
+// Above the threshold the node unpins surplus copies after the grace period.
+// It frees their space, and stops once that brought it below the threshold.
+func TestCheckerReleasesSurplusAboveTheThreshold(t *testing.T) {
+	n := newNode(t, 100)
+	n.unpinThreshold = 70
+	first := n.spare("first", 40, n.other)
+	second := n.spare("second", 40, n.other)
+
+	n.check(first)
+	n.check(second)
+	assert.Equal(t, "grace", mustGet(t, n.store, first).LastResult)
+	assert.Equal(t, "grace", mustGet(t, n.store, second).LastResult)
+
+	n.wait()
+	n.check(first)
+	assert.False(t, n.holds(first))
+	n.trim(t.Context())
+	assert.Equal(t, 1, n.disk.collections)
+
+	n.check(second)
+	assert.True(t, n.holds(second))
+	assert.Equal(t, "room-left", mustGet(t, n.store, second).LastResult)
+}
+
+// What the node added itself stays above the threshold as well. It goes when
+// the node has to make room.
+func TestCheckerKeepsOwnSurplusUntilItMakesRoom(t *testing.T) {
+	n := newNode(t, 100)
+	n.unpinThreshold = 70
+	own := n.spare("own", 80, "")
+	holdAtRank(n.Checker, n.routing, own, 5, 4)
+
+	n.check(own)
+	assert.Equal(t, "own-content", mustGet(t, n.store, own).LastResult)
+	n.wait()
+	n.check(own)
+	assert.True(t, n.holds(own))
+
+	needed := n.offer("needed", 30, n.other, 0)
+	assert.True(t, n.holds(needed))
+	assert.False(t, n.holds(own))
 }
 
 func (n *node) limit(limit uint64) {

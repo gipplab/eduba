@@ -12,6 +12,9 @@ const (
 	DefaultOnDemandPinReplicationTargetMax = 7
 	DefaultOnDemandPinCheckInterval        = 10 * time.Minute
 
+	// Unpin surplus copies whatever the repo holds.
+	DefaultOnDemandPinUnpinThreshold = 0
+
 	// Must exceed amino.DefaultProvideValidity so stale DHT records expire
 	// before unpin. The extra day covers check-interval skew.
 	DefaultOnDemandPinUnpinGracePeriod = amino.DefaultProvideValidity + 24*time.Hour
@@ -37,6 +40,10 @@ type OnDemandPinning struct {
 	// `ipfs pin ondemand rm` still removes checker-owned pins.
 	UnpinEnabled Flag `json:",omitempty"`
 
+	// Percentage of the storage limit that the repo has to reach before the
+	// checker unpins surplus copies. Below it the checker keeps them all.
+	UnpinThreshold OptionalInteger `json:",omitempty"`
+
 	// When true, a node at its storage limit unpins what the checker pinned
 	// and matters less to make room for what matters more, and collects
 	// garbage to free the space.
@@ -61,6 +68,9 @@ func ValidateOnDemandPinningConfig(cfg *OnDemandPinning) error {
 	}
 	if grace := cfg.UnpinGracePeriod.WithDefault(DefaultOnDemandPinUnpinGracePeriod); grace <= 0 {
 		return fmt.Errorf("OnDemandPinning.UnpinGracePeriod must be positive, got %v", grace)
+	}
+	if threshold := cfg.UnpinThreshold.WithDefault(DefaultOnDemandPinUnpinThreshold); threshold < 0 || threshold > 100 {
+		return fmt.Errorf("OnDemandPinning.UnpinThreshold must be between 0 and 100, got %d", threshold)
 	}
 	return nil
 }

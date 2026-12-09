@@ -658,6 +658,11 @@ gives up what the checker pinned and matters less for what matters more, and
 collects garbage to free the space: content from other nodes goes before the
 node's own, and content with many providers before content with few.
 
+With `OnDemandPinning.UnpinThreshold` the checker unpins nothing while the
+repo is below that percentage of the limit. Content with more providers than
+`ReplicationTargetMax` then stays for as long as there is room for it, and
+content the node added itself until the node has to make room.
+
 A garbage collection leaves alone what is registered and not decided on yet,
 so content can be registered right after `ipfs add --pin=false`. A collection
 that runs during such an `ipfs add` still removes its blocks. To be safe, add
@@ -683,7 +688,8 @@ ipfs config Provide.Strategy pinned
 
 See [`OnDemandPinning`](https://github.com/ipfs/kubo/blob/master/docs/config.md#ondemandpinning)
 for tunable parameters: `ReplicationTargetMin`, `ReplicationTargetMax`,
-`CheckInterval`, `UnpinGracePeriod`, `UnpinEnabled`, `MakeRoom`, and `DryRun`.
+`CheckInterval`, `UnpinGracePeriod`, `UnpinEnabled`, `UnpinThreshold`,
+`MakeRoom`, and `DryRun`.
 
 `ipfs pin ondemand ls` shows the last check time, provider count, result, and
 computed unpin time. Set `OnDemandPinning.DryRun` to observe decisions without

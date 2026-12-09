@@ -39,6 +39,14 @@ func TestValidateOnDemandPinningConfig(t *testing.T) {
 		err := ValidateOnDemandPinningConfig(cfg)
 		assert.ErrorContains(t, err, "UnpinGracePeriod")
 	})
+
+	t.Run("a threshold is a percentage", func(t *testing.T) {
+		assert.NoError(t, ValidateOnDemandPinningConfig(&OnDemandPinning{UnpinThreshold: *NewOptionalInteger(70)}))
+		for _, threshold := range []int64{-1, 101} {
+			cfg := &OnDemandPinning{UnpinThreshold: *NewOptionalInteger(threshold)}
+			assert.ErrorContains(t, ValidateOnDemandPinningConfig(cfg), "UnpinThreshold")
+		}
+	})
 }
 
 func TestValidateOnDemandPinningRouting(t *testing.T) {

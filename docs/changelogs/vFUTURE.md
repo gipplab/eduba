@@ -45,6 +45,7 @@ Design highlights:
   `kubo:on-demand` so it never removes a user pin.
 - **Storage budget**: fetches only content that fits below `StorageMax * StorageGCWatermark`, by the size its root states. Content that is on the node already is pinned in any case.
 - **Safe from garbage collection**: `ipfs repo gc` leaves alone what is registered and not decided on yet, and `ipfs pin ondemand add --adopt` takes over the pin of content that was added with one.
+- **Using the room there is**: with `OnDemandPinning.UnpinThreshold` the checker keeps content that has more providers than the target until the repo has reached that percentage of its storage limit, and content the node added itself until it has to make room. Fewer copies are given up, which helps where providers come and go. It is off by default; where a profile set it, `ipfs config --json OnDemandPinning.UnpinThreshold 0` turns it off again.
 - **Making room**: with `OnDemandPinning.MakeRoom` a node at its limit unpins what the checker pinned and matters less for what matters more, and collects garbage to free the space. Content from other nodes goes before the node's own, and content with many providers before content with few. It is off by default; where a profile turned it on, `ipfs config --json OnDemandPinning.MakeRoom false` turns it off again.
 - **Idle timeout**: DAG fetches timeout after 2 minutes without receiving new
   blocks, allowing large downloads while skipping dead records.
@@ -65,6 +66,7 @@ Configuration at [`OnDemandPinning`](https://github.com/ipfs/kubo/blob/master/do
 | `OnDemandPinning.CheckInterval` | `"10m"` | Sweep period; failed CIDs back off up to 72h |
 | `OnDemandPinning.UnpinGracePeriod` | `"72h"` | How long above max before unpinning (longer than 48h DHT record validity; surplus holders unpin farthest first, 48h + `3 * CheckInterval` apart, plus `2 * CheckInterval` jitter) |
 | `OnDemandPinning.UnpinEnabled` | `true` | Set to `false` for pin-only mode: the checker never unpins on its own |
+| `OnDemandPinning.UnpinThreshold` | `0` | Percentage of the storage limit below which the checker unpins nothing |
 | `OnDemandPinning.MakeRoom` | `false` | At the storage limit, unpin less needed content for more needed content and collect garbage |
 | `OnDemandPinning.DryRun` | `false` | Log/record pin/unpin decisions without changing the pinset |
 

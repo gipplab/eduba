@@ -137,6 +137,7 @@ config file at runtime.
     - [`OnDemandPinning.CheckInterval`](#ondemandpinningcheckinterval)
     - [`OnDemandPinning.UnpinGracePeriod`](#ondemandpinningunpingraceperiod)
     - [`OnDemandPinning.UnpinEnabled`](#ondemandpinningunpinenabled)
+    - [`OnDemandPinning.UnpinThreshold`](#ondemandpinningunpinthreshold)
     - [`OnDemandPinning.MakeRoom`](#ondemandpinningmakeroom)
     - [`OnDemandPinning.DryRun`](#ondemandpinningdryrun)
   - [`Pinning`](#pinning)
@@ -2433,6 +2434,48 @@ unpins checker-owned pins.
 Default: `true`
 
 Type: `flag`
+
+### `OnDemandPinning.UnpinThreshold`
+
+How full the repo has to be before the checker unpins content that has more
+providers than `ReplicationTargetMax`, as a percentage of the storage limit:
+[`Datastore.StorageMax`](#datastorestoragemax) times
+[`Datastore.StorageGCWatermark`](#datastorestoragegcwatermark). With the
+defaults of both, `70` is 6.3 GB.
+
+At `0` the checker unpins such content once the grace period has passed,
+whatever the repo holds. With a threshold the node uses the room it has:
+
+- Below the threshold the checker keeps every copy, and no grace period
+  runs. A copy that was not given up cannot be missed when the providers
+  that made it look spare turn out to be gone.
+- From the threshold on it unpins as
+  [`UnpinGracePeriod`](#ondemandpinningunpingraceperiod) describes. The
+  grace period starts then, and ends without an unpin when the repo falls
+  below the threshold again.
+- Content that was registered without `--from` another node counts as the
+  node's own and stays above the threshold too. It is given up only to make
+  room, which takes [`MakeRoom`](#ondemandpinningmakeroom).
+- An unpin frees no space by itself. With `MakeRoom` the checker collects
+  garbage after it unpinned, at most once per `2 * CheckInterval`, and so
+  sees when the repo is below the threshold again. Without `MakeRoom` the
+  repo stays as full as it is until `ipfs repo gc` runs, and the checker goes
+  on unpinning.
+- A node without a storage limit never reaches the threshold.
+
+`ipfs pin ondemand ls` shows the result `room-left` for a copy that stays
+because the repo is below the threshold, and `own-content` for one that stays
+because the node added it.
+
+To unpin whatever the repo holds, the node's own content included:
+
+```console
+$ ipfs config --json OnDemandPinning.UnpinThreshold 0
+```
+
+Default: `0`
+
+Type: `optionalInteger`
 
 ### `OnDemandPinning.MakeRoom`
 

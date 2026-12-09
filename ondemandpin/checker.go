@@ -81,6 +81,7 @@ type Checker struct {
 	unpinGracePeriod time.Duration
 	maxBackoff       time.Duration
 	unpinEnabled     bool
+	unpinThreshold   uint64 // percent of the storage limit, 0 for none
 	makeRoomEnabled  bool
 	dryRun           bool
 
@@ -90,6 +91,7 @@ type Checker struct {
 	roomMu      sync.Mutex // one check makes room at a time
 	collect     atomic.Pointer[func(context.Context) error]
 	collectedAt time.Time
+	released    atomic.Bool // a surplus copy was unpinned and its space is not freed yet
 
 	urgentMu sync.Mutex
 	urgent   []cid.Cid
@@ -119,6 +121,7 @@ func NewChecker(
 		unpinGracePeriod: cfg.UnpinGracePeriod.WithDefault(config.DefaultOnDemandPinUnpinGracePeriod),
 		maxBackoff:       config.DefaultOnDemandPinCheckBackoffMax,
 		unpinEnabled:     cfg.UnpinEnabled.WithDefault(true),
+		unpinThreshold:   uint64(cfg.UnpinThreshold.WithDefault(config.DefaultOnDemandPinUnpinThreshold)),
 		makeRoomEnabled:  cfg.MakeRoom.WithDefault(false),
 		dryRun:           cfg.DryRun.WithDefault(false),
 
@@ -345,6 +348,16 @@ func (c *Checker) handleWellReplicated(runCtx, lookupCtx context.Context, rec *R
 		return nil
 	}
 
+	// With a threshold the surplus copy stays for now, and no grace period
+	// runs: started while there is room, the copies of every node would be
+	// due the moment room gets tight.
+	if keep := c.spares(runCtx, rec); keep != "" {
+		rec.LastAboveTarget = time.Time{}
+		rec.UnpinAt = time.Time{}
+		rec.LastResult = keep
+		return nil
+	}
+
 	// Surplus holders unpin farthest first.
 	providers, ok := findProviders(lookupCtx, c.routing, c.selfID, rec.Cid, rankedLookupLimit)
 	if !ok {
@@ -395,6 +408,7 @@ func (c *Checker) handleWellReplicated(runCtx, lookupCtx context.Context, rec *R
 		}
 		log.Infow("unpinned", "cid", rec.Cid, "providers", count, "max", c.replicationMax)
 		rec.LastResult = "unpinned"
+		c.released.Store(true)
 		c.stopProviding(lookupCtx, rec.Cid)
 	} else {
 		log.Infow("relinquishing management: pin name changed externally", "cid", rec.Cid)

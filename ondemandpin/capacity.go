@@ -12,6 +12,11 @@ import (
 // A node at its storage limit holds on to the content that matters most.
 // Content gives way only to content that ranks above it, and only when that
 // makes enough room.
+//
+// Below the limit a threshold decides about copies that the network has to
+// spare. Under it the node keeps them all. Above it, room is tight: the node
+// releases them after the grace period, and frees their space to see when it
+// is back below the threshold.
 
 // CollectWith sets how the checker frees the space of blocks that nothing
 // pins. Until it is set the checker gives up nothing to make room.
@@ -64,6 +69,29 @@ func (c *Checker) usage(ctx context.Context) (used, limit uint64, limited bool) 
 	return used, limit, limit > 0
 }
 
+// spares names the reason why the node keeps a surplus copy for now, and is
+// empty when the copy is to be released. With a threshold the node has room
+// for every copy until the threshold is reached, and for what it added
+// itself until it has to make room.
+func (c *Checker) spares(ctx context.Context, rec *Record) string {
+	switch {
+	case c.unpinThreshold == 0:
+		return ""
+	case rec.From == "":
+		return "own-content"
+	case !c.tight(ctx):
+		return "room-left"
+	}
+	return ""
+}
+
+// tight reports whether the repo has reached the threshold. A node without
+// a storage limit never does.
+func (c *Checker) tight(ctx context.Context) bool {
+	used, limit, limited := c.usage(ctx)
+	return limited && used >= limit/100*c.unpinThreshold
+}
+
 // shortBy returns how many bytes extra more would go over the storage limit.
 func (c *Checker) shortBy(ctx context.Context, extra uint64) uint64 {
 	used, limit, limited := c.usage(ctx)
@@ -92,10 +120,15 @@ func (c *Checker) admit(ctx context.Context, rec *Record) (bool, error) {
 	return need == 0 || c.makeRoom(ctx, c.claim(rec), need), nil
 }
 
-// trim brings a node that is above its storage limit back below it, as far
-// as content that ranks below the best it holds allows.
+// trim runs after checks. It frees the space of the surplus copies they
+// released, and brings a node that is above its storage limit back below it,
+// as far as content that ranks below the best it holds allows.
 func (c *Checker) trim(ctx context.Context) {
-	if !c.canGiveUp() || c.shortBy(ctx, 0) == 0 {
+	if !c.canGiveUp() {
+		return
+	}
+	c.collectReleased(ctx)
+	if c.shortBy(ctx, 0) == 0 {
 		return
 	}
 	held, err := c.held(ctx)
@@ -120,7 +153,7 @@ func (c *Checker) makeRoom(ctx context.Context, bar int, extra uint64) bool {
 	}
 
 	// What nothing pins goes before anything that is pinned.
-	if c.now().Sub(c.collectedAt) >= stableCheckMultiplier*c.checkInterval {
+	if c.collectDue() {
 		if short = c.reclaim(ctx, extra); short == 0 {
 			return true
 		}
@@ -134,6 +167,24 @@ func (c *Checker) makeRoom(ctx context.Context, bar int, extra uint64) bool {
 // canGiveUp says whether the checker may unpin and collect to make room.
 func (c *Checker) canGiveUp() bool {
 	return c.makeRoomEnabled && c.unpinEnabled && !c.dryRun && c.collect.Load() != nil
+}
+
+// collectReleased frees the space of surplus copies that were unpinned
+// with a threshold. Until then the repo is as full as before, and the node
+// would go on releasing.
+func (c *Checker) collectReleased(ctx context.Context) {
+	c.roomMu.Lock()
+	defer c.roomMu.Unlock()
+
+	if c.unpinThreshold == 0 || !c.collectDue() || !c.released.Swap(false) {
+		return
+	}
+	c.reclaim(ctx, 0)
+}
+
+// collectDue spaces out the collecting of garbage, which walks every pin.
+func (c *Checker) collectDue() bool {
+	return c.now().Sub(c.collectedAt) >= stableCheckMultiplier*c.checkInterval
 }
 
 // reclaim collects garbage and returns how many bytes extra more would still

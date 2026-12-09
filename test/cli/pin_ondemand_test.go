@@ -223,6 +223,62 @@ func TestPinOnDemand(t *testing.T) {
 	})
 }
 
+// TestPinOnDemandThreshold covers what a node does with a copy that the
+// network has to spare. Unpinning it takes days, so the tests stop at the
+// decision.
+func TestPinOnDemandThreshold(t *testing.T) {
+	t.Parallel()
+
+	// spare starts a node that holds a file of another node, which two more
+	// nodes then hold as well: one more than its target of a single copy.
+	spare := func(t *testing.T, threshold *config.OptionalInteger) (node *harness.Node, cid string) {
+		nodes := harness.NewT(t).NewNodes(3).Init()
+		node = nodes[0]
+		node.UpdateConfig(func(cfg *config.Config) {
+			cfg.Experimental.OnDemandPinningEnabled = true
+			cfg.Provide.Strategy = config.NewOptionalString("pinned")
+			cfg.OnDemandPinning.ReplicationTargetMin = *config.NewOptionalInteger(1)
+			cfg.OnDemandPinning.ReplicationTargetMax = *config.NewOptionalInteger(1)
+			cfg.OnDemandPinning.CheckInterval = *config.NewOptionalDuration(time.Second)
+			if threshold != nil {
+				cfg.OnDemandPinning.UnpinThreshold = *threshold
+			}
+		})
+		nodes.StartDaemons().Connect()
+		t.Cleanup(func() { nodes.StopDaemons() })
+
+		cid = node.IPFSAddStr("spare copy in "+t.Name(), "--pin=false")
+		node.IPFS("pin", "ondemand", "add", "--from", nodes[1].PeerID().String(), cid)
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Contains(ct, onDemandPins(node), cid)
+		}, time.Minute, 500*time.Millisecond)
+
+		nodes[1].IPFS("pin", "add", cid)
+		nodes[2].IPFS("pin", "add", cid)
+		return node, cid
+	}
+	decides := func(t *testing.T, node *harness.Node, cid, result string) {
+		t.Helper()
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Contains(ct, onDemandRecord(node, cid), `"LastResult":"`+result+`"`)
+		}, 2*time.Minute, 500*time.Millisecond)
+		assert.Contains(t, onDemandPins(node), cid)
+	}
+
+	t.Run("without a threshold the grace period starts", func(t *testing.T) {
+		t.Parallel()
+		node, cid := spare(t, nil)
+		decides(t, node, cid, "grace")
+	})
+
+	t.Run("below the threshold the copy stays", func(t *testing.T) {
+		t.Parallel()
+		node, cid := spare(t, config.NewOptionalInteger(70))
+		decides(t, node, cid, "room-left")
+		assert.NotContains(t, onDemandRecord(node, cid), `"UnpinAt"`)
+	})
+}
+
 func onDemandPins(node *harness.Node) string {
 	return node.IPFS("pin", "ls", "--type=recursive", "--name", "kubo:on-demand").Stdout.String()
 }
