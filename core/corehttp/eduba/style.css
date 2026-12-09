@@ -34,7 +34,6 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 header {
   background: var(--lapis);
   border-bottom: 1px solid var(--gold);
-  overflow-x: clip;
 }
 
 header .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; padding-top: 9px; padding-bottom: 7px; }
@@ -53,12 +52,9 @@ header .wrap > div { margin-right: auto; }
 #invisible { color: var(--gold); font: 12px var(--mono); }
 #node { font: 12px var(--mono); }
 #node.down { color: var(--lost); }
-/* The button runs off the right edge of the window, like a record that is not finished. */
 #add {
-  margin-right: calc(-1 * var(--margin) - max(0px, (100vw - var(--column)) / 2));
   padding: 4px 12px;
   border-color: var(--gold);
-  border-radius: 3px 0 0 3px;
   background: var(--gold);
   color: var(--night);
   font-weight: 600;
