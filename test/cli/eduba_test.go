@@ -21,6 +21,7 @@ func TestEduba(t *testing.T) {
 		assert.Equal(t, "pinned", node.IPFS("config", "Provide.Strategy").Stdout.Trimmed())
 		assert.Equal(t, "3", node.IPFS("config", "OnDemandPinning.ReplicationTargetMin").Stdout.Trimmed())
 		assert.Equal(t, "3", node.IPFS("config", "OnDemandPinning.ReplicationTargetMax").Stdout.Trimmed())
+		assert.Equal(t, "70", node.IPFS("config", "OnDemandPinning.UnpinThreshold").Stdout.Trimmed())
 		assert.Equal(t, "true", node.IPFS("config", "OnDemandPinning.MakeRoom").Stdout.Trimmed())
 		assert.Equal(t, "true", node.IPFS("config", "Eduba.Visible").Stdout.Trimmed())
 		assert.Equal(t, "inbrowser.link", node.IPFS("config", "Eduba.ShareGateway").Stdout.Trimmed())

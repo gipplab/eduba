@@ -33,6 +33,7 @@ From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was
 - `ipfs pin ondemand add --name` and `--from`, a display name and the node a file was taken from, stored with the registration.
 - `ipfs pin ondemand ls --live --num-providers`, a live count that ends once it has found that many providers.
 - `ipfs pin ondemand add --adopt`, which hands the pin of a file that was just added over to the checker.
+- A threshold below which a node keeps every copy, see below: [`OnDemandPinning.UnpinThreshold`](docs/config.md#ondemandpinningunpinthreshold). The profile sets it to 70%.
 - A rule for a node whose storage is full, see below: [`OnDemandPinning.MakeRoom`](docs/config.md#ondemandpinningmakeroom). The profile turns it on.
 - Visible nodes, see [`Eduba.Visible`](docs/config.md#edubavisible). A visible node publishes the list of its files under its IPNS name, with the alias from [`Eduba.Alias`](docs/config.md#edubaalias). `ipfs eduba nodes` finds visible nodes and `ipfs eduba show <peer ID>` reads what one publishes. The profile makes a node visible.
 - A list of other nodes that stay in view until they are forgotten: `ipfs eduba peer`.
@@ -48,7 +49,7 @@ The name of this node follows the heading. A click on it copies the peer ID of t
 The envelope creates the invite code of this node with the first click, `ipfs eduba invite new`, and copies it with every later one. The cross next to it withdraws the code, `ipfs eduba invite rm`.
 A folder is added with its structure and counts as one entry.
 A browser leaves out empty folders and follows symbolic links, so a folder that has either gets another CID in the UI than with `ipfs add -r`.
-Files added in the UI are added with a pin, which `ipfs pin ondemand add --adopt` hands over to the checker. This node keeps them until more other nodes hold them than the target asks for.
+Files added in the UI are added with a pin, which `ipfs pin ondemand add --adopt` hands over to the checker. This node keeps them until it has to make room for files that matter more.
 
 A list shows its first 10 entries, and "Show more" at its end adds as many again. Next to it, "per page" changes that to 20, 50 or 100, which the browser remembers. That holds for the files of this node, for what is in a folder and for the files of another node.
 With more than 10 files a field above the list finds the files of this node: by a part of their name, by six or more characters of their CID, or by a link to them.
@@ -71,6 +72,21 @@ The two rings on a node start a collaboration, `ipfs eduba collab add`. Its cros
 On a collaborator three rings take their place. They trust that node further, `ipfs eduba trust add`, and turn gold: this node then also replicates what that node took from others. Such a file names both nodes, as in "third via host", and a click copies the peer ID of the first.
 The two pages on one of its files add that file alone. Files taken from another node are shown in gold.
 Removing a file that a collaborator lists blocks it, `ipfs eduba block add`.
+
+## How long a copy stays
+
+A node keeps its copy of a file while fewer than 3 other nodes hold it. What it does once more nodes hold it depends on how full it is.
+Its storage limit is 90% of `Datastore.StorageMax`, which is 9 GB unless it was changed.
+
+- Below 70% of the limit the node keeps every copy. A spare copy costs nothing while there is room, and a copy that was never given up cannot be missed when other nodes leave.
+- From 70% on, room is tight. The node releases its copy of a file that another node added and that more than 3 others hold: after 72 hours in which that stayed so, and one node after the other. The UI shows such a copy as "released soon". The node frees the space, and stops releasing once it is below 70% again.
+- A file that was added here stays until the node is full. Then the rules of the next section apply.
+
+The 70% are [`OnDemandPinning.UnpinThreshold`](docs/config.md#ondemandpinningunpinthreshold). To release spare copies however much room there is, the copies of your own files included:
+
+```console
+$ ipfs config --json OnDemandPinning.UnpinThreshold 0
+```
 
 ## When the storage is full
 

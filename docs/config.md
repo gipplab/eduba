@@ -2473,7 +2473,7 @@ To unpin whatever the repo holds, the node's own content included:
 $ ipfs config --json OnDemandPinning.UnpinThreshold 0
 ```
 
-Default: `0`
+Default: `0`. The [`eduba` profile](#eduba-profile) sets it to `70`.
 
 Type: `optionalInteger`
 
@@ -4946,6 +4946,7 @@ Sets up a node for [Eduba](../EDUBA.md).
 - Enables [`Experimental.OnDemandPinningEnabled`](#experimentalondemandpinningenabled).
 - [`Provide.Strategy`](#providestrategy) set to `pinned`, so that provider counts match the copies of a CID.
 - [`OnDemandPinning.ReplicationTargetMin`](#ondemandpinningreplicationtargetmin) and [`OnDemandPinning.ReplicationTargetMax`](#ondemandpinningreplicationtargetmax) set to `3`: the node's own copy and 3 others.
+- [`OnDemandPinning.UnpinThreshold`](#ondemandpinningunpinthreshold) set to `70`: the node keeps every copy while less than 70% of its storage limit is used, and the files it added itself until it has to make room.
 - [`OnDemandPinning.MakeRoom`](#ondemandpinningmakeroom) set to `true`: at its storage limit the node gives up files of other nodes before its own, and files with many copies before files with few.
 - [`Import.*`](#import) set as in the [`unixfs-v1-2025` profile](#unixfs-v1-2025-profile), so that every node gives the same file the same CID. Provider counts are per CID: nodes that import the same file with different settings do not see each other's copies.
 - [`Eduba.Visible`](#edubavisible) set to `true`: the node publishes the list of its files and other nodes can find it. Whoever has a CID from that list can fetch the file, so only add files that everyone may read, or set the option to `false`.
