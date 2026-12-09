@@ -314,7 +314,8 @@ function nodeRow (id) {
   button.title = id
   td.append(button)
 
-  const notes = [nodes.has(id) ? `${listed.length.toLocaleString()} ${listed.length === 1 ? 'file' : 'files'}` : 'not reached']
+  // a folder is one entry however much it holds, so the count names CIDs, not files
+  const notes = [nodes.has(id) ? `${listed.length.toLocaleString()} ${listed.length === 1 ? 'CID' : 'CIDs'}` : 'not reached']
   const yours = listed.filter((file) => file.From === self).length
   if (yours > 0) notes.push(`${yours} of yours`)
   const further = trusted.has(id)

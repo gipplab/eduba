@@ -102,6 +102,7 @@ A dim outline is a copy the node does not know about: it has not asked the netwo
 "Other nodes" lists the visible nodes that were found, and the nodes that were added by their peer ID, `ipfs eduba peer add`.
 The same field takes the invite code of another node, `ipfs eduba invite accept`. That node then collaborates with this one. This node collaborates with it only once its two rings are clicked.
 An added node stays listed, also while it cannot be reached, until its cross forgets it. That also gives back an invite code that was accepted from it.
+Next to its name a node shows how many CIDs it lists, and how many of those it took from this node. A folder is one CID, however many files it holds.
 A file of another node that is added from there is registered like any other, with `--from` set to that node.
 The two rings on a node start a collaboration, `ipfs eduba collab add`. Its cross then ends the collaboration first.
 On a collaborator three rings take their place. They trust that node further, `ipfs eduba trust add`, and turn gold: this node then also replicates what that node took from others. Such a file names both nodes, as in "third via host", and a click copies the peer ID of the first.
