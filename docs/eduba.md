@@ -1,42 +1,14 @@
-# Eduba
+# Eduba in detail
 
-Eduba is a fork of [Kubo](https://github.com/ipfs/kubo) that coordinates replication in IPFS.
-A node keeps a copy of a file while too few others do, and lets go of it once enough others have it.
+The [README](../README.md) shows what Eduba is and how to install it. This document has the rest: what Eduba adds to Kubo, how the UI maps to the node, and the rules a node follows.
 
 The name is Sumerian, *é-dub-ba*: the school where scribes kept texts alive by copying them.
 The signs 𒂍𒁾𒁀 in the UI are outlines from Noto Sans Cuneiform (SIL Open Font License).
 
-## Install a download
+## A download
 
-A download runs without Go and without the source. The [latest release](https://github.com/gipplab/eduba/releases/latest) has one archive per platform:
-
-| Platform          | Archive                     |
-|-------------------|-----------------------------|
-| macOS, Apple chip | `eduba-darwin-arm64.tar.gz` |
-| macOS, Intel chip | `eduba-darwin-amd64.tar.gz` |
-| Linux, x86-64     | `eduba-linux-amd64.tar.gz`  |
-| Linux, ARM        | `eduba-linux-arm64.tar.gz`  |
-| Windows           | `eduba-windows-amd64.zip`   |
-
-On macOS and Linux, unpack and start it in a terminal:
-
-```console
-$ cd ~/Downloads
-$ tar -xzf eduba-darwin-arm64.tar.gz
-$ eduba/eduba
-```
-
-On Windows, unpack the archive and double-click `eduba.cmd` in its `eduba` folder.
-
-The node creates its data in `.eduba` in your home folder (override with `EDUBA_PATH`) and runs until Ctrl+C or until its window is closed.
-The UI is at http://127.0.0.1:5001/eduba.
-Eduba uses the same ports as Kubo, so stop a running Kubo or IPFS Desktop first.
+A download creates its data in `.eduba` in your home folder (override with `EDUBA_PATH`) and runs until Ctrl+C or until its window is closed.
 To update, unpack a newer archive over the old one. The data stays.
-
-The builds are not signed, so the system may object to the first start:
-
-- macOS starts a build that was unpacked with `tar` as above. After a double click on the archive it refuses instead, because it cannot check the files for malicious software. Close that message with "Done" and remove the mark of the download: `xattr -dr com.apple.quarantine ~/Downloads/eduba`.
-- Windows may show "Windows protected your PC": choose "More info", then "Run anyway". When the firewall asks about `ipfs.exe`, allow it, so that other nodes can reach yours.
 
 The `ipfs` commands in this document work with a download too. Use the `ipfs` in the `eduba` folder and point it at the data of the node:
 
@@ -65,21 +37,21 @@ From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was
 
 ## What it adds to Kubo
 
-- On-demand pinning, see [docs/experimental-features.md](docs/experimental-features.md#on-demand-pinning). The [`eduba` profile](docs/config.md#eduba-profile) enables it, sets `Provide.Strategy` to `pinned` and the target to 3 other copies.
+- On-demand pinning, see [docs/experimental-features.md](experimental-features.md#on-demand-pinning). The [`eduba` profile](config.md#eduba-profile) enables it, sets `Provide.Strategy` to `pinned` and the target to 3 other copies.
 - The same CID for the same file on every node. The profile imports with the `unixfs-v1-2025` settings of [IPIP-0499](https://specs.ipfs.tech/ipips/ipip-0499/), where Kubo defaults to `unixfs-v0-2015`.
 - The UI in `core/corehttp/eduba/`, embedded in the binary and served on the RPC port.
 - `ipfs pin ondemand add --name` and `--from`, a display name and the node a file was taken from, stored with the registration.
 - `ipfs pin ondemand ls --live --num-providers`, a live count that ends once it has found that many providers.
 - `ipfs pin ondemand add --adopt`, which hands the pin of a file that was just added over to the checker.
-- A threshold below which a node keeps every copy, see below: [`OnDemandPinning.UnpinThreshold`](docs/config.md#ondemandpinningunpinthreshold). The profile sets it to 70%.
-- A rule for a node whose storage is full, see below: [`OnDemandPinning.MakeRoom`](docs/config.md#ondemandpinningmakeroom). The profile turns it on.
-- Visible nodes, see [`Eduba.Visible`](docs/config.md#edubavisible). A visible node publishes the list of its files under its IPNS name, with the alias from [`Eduba.Alias`](docs/config.md#edubaalias). `ipfs eduba nodes` finds visible nodes and `ipfs eduba show <peer ID>` reads what one publishes. The profile makes a node visible.
+- A threshold below which a node keeps every copy, see below: [`OnDemandPinning.UnpinThreshold`](config.md#ondemandpinningunpinthreshold). The profile sets it to 70%.
+- A rule for a node whose storage is full, see below: [`OnDemandPinning.MakeRoom`](config.md#ondemandpinningmakeroom). The profile turns it on.
+- Visible nodes, see [`Eduba.Visible`](config.md#edubavisible). A visible node publishes the list of its files under its IPNS name, with the alias from [`Eduba.Alias`](config.md#edubaalias). `ipfs eduba nodes` finds visible nodes and `ipfs eduba show <peer ID>` reads what one publishes. The profile makes a node visible.
 - A list of other nodes that stay in view until they are forgotten: `ipfs eduba peer`.
-- Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`. A file that a collaborator stops listing waits before it goes: `ipfs eduba unlisted` and [`Eduba.DropDelay`](docs/config.md#edubadropdelay).
+- Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`. A file that a collaborator stops listing waits before it goes: `ipfs eduba unlisted` and [`Eduba.DropDelay`](config.md#edubadropdelay).
 - Trust in selected collaborators, see below: `ipfs eduba trust`. It extends a collaboration to the files that node took from others.
 - An invite code, see below: `ipfs eduba invite`. It starts a collaboration in both directions with everyone who has it.
 - The launcher `bin/eduba`, with `bin/eduba.cmd` for a download on Windows.
-- Downloads for macOS, Linux and Windows, see above. `bin/eduba-dist` packs them. The workflow `.github/workflows/eduba-build.yml`, started by hand in the Actions tab, builds them, starts each one on its own platform and publishes them as a release.
+- Downloads for macOS, Linux and Windows, see the [README](../README.md#install). `bin/eduba-dist` packs them. The workflow `.github/workflows/eduba-build.yml`, started by hand in the Actions tab, builds them, starts each one on its own platform and publishes them as a release.
 
 ## How the UI maps to the node
 
@@ -94,7 +66,7 @@ A list shows its first 10 entries, and "Show more" at its end adds as many again
 With more than 10 files a field above the list finds the files of this node: by a part of their name, by six or more characters of their CID, or by a link to them.
 The page asks the node about copies and folders only for the entries it shows, so "Check now" counts the copies of those.
 
-"Copy link" gives a link through the public gateway in [`Eduba.ShareGateway`](docs/config.md#edubasharegateway), which opens in any browser. Without a gateway it is an `ipfs://` link.
+"Copy link" gives a link through the public gateway in [`Eduba.ShareGateway`](config.md#edubasharegateway), which opens in any browser. Without a gateway it is an `ipfs://` link.
 A link carries no file name, so the UI asks for one when a file is added by its link.
 
 Next to the name of a file is the name of the node it came from, which for a file that was added here is this node. A click on it copies the peer ID of that node.
@@ -121,7 +93,7 @@ Its storage limit is 90% of `Datastore.StorageMax`, which is 9 GB unless it was 
 - From 70% on, room is tight. The node releases its copy of a file that another node added and that more than 3 others hold: after 72 hours in which that stayed so, and one node after the other. The UI shows such a copy as "released soon". The node frees the space, and stops releasing once it is below 70% again.
 - A file that was added here stays until the node is full. Then the rules of the next section apply.
 
-The 70% are [`OnDemandPinning.UnpinThreshold`](docs/config.md#ondemandpinningunpinthreshold). To release spare copies however much room there is, the copies of your own files included:
+The 70% are [`OnDemandPinning.UnpinThreshold`](config.md#ondemandpinningunpinthreshold). To release spare copies however much room there is, the copies of your own files included:
 
 ```console
 $ ipfs config --json OnDemandPinning.UnpinThreshold 0
@@ -180,7 +152,7 @@ $ ipfs eduba collab ls
 ```
 
 - The list of a collaborator is read every 5 minutes.
-- A file it no longer lists is let go here too, but not at once. A list can get shorter by mistake, and a node that leaves may empty its list on the way out. The file stays for 72 hours, [`Eduba.DropDelay`](docs/config.md#edubadropdelay), and goes when the list still lacks it after that. Listed again, it stays. `ipfs eduba unlisted` shows what is waiting, and the UI marks such a file as "released soon".
+- A file it no longer lists is let go here too, but not at once. A list can get shorter by mistake, and a node that leaves may empty its list on the way out. The file stays for 72 hours, [`Eduba.DropDelay`](config.md#edubadropdelay), and goes when the list still lacks it after that. Listed again, it stays. `ipfs eduba unlisted` shows what is waiting, and the UI marks such a file as "released soon".
 - Files that the collaborator took from third nodes are left out. Trusting a node does not extend to the nodes it trusts, unless you say so for that node, see [below](#trusting-a-collaborator).
 - A file that is registered here already stays as it is, under the name it has here. It does not count as taken from the collaborator, so it stays when the collaborator drops it and when the collaboration ends.
 - A node that cannot be reached keeps its place, and its files stay registered. That is the case collaboration is there for.
@@ -261,3 +233,10 @@ The code is not sent to your node. This is what travels, over IPNS and the DHT a
 - The nodes that accepted the code pin a small file, derived from the secret, and your node finds them among its providers. Any peer can provide that file, so your node takes in only a node whose list has the proof.
 
 Both nodes have to be [visible](#visible-nodes). An invisible node publishes neither a seal nor a proof.
+
+## Eduba and Kubo
+
+Eduba is a project of its own and stays a fork of Kubo, whose changes it takes in from time to time.
+What Kubo does works here too. For the node itself, its commands and its configuration see the [README of Kubo](https://github.com/ipfs/kubo#readme) and the other documents in this folder.
+
+The workflows of Kubo and its Dependabot setup are left out here. A merge of Kubo reports those that changed there as deleted here: remove them again with `git rm`. The README takes the place of Kubo's, so keep it when a merge reports a conflict in it.

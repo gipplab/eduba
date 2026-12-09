@@ -1286,15 +1286,15 @@ in the [new mDNS implementation](https://github.com/libp2p/zeroconf#readme).
 
 ## `Eduba`
 
-Options for [Eduba](../EDUBA.md), which shows other nodes what this node replicates and follows the nodes it collaborates with.
+Options for [Eduba](../README.md), which shows other nodes what this node replicates and follows the nodes it collaborates with.
 
 ### `Eduba.Visible`
 
 When `true`, the node tells the network which files it replicates:
 
-- It publishes the list of its [on-demand pins](#ondemandpinning), with their names, the node each was taken from, and for a file that [a trusted node passed on](../EDUBA.md#trusting-a-collaborator) the node that one had it from, under its own [IPNS](https://docs.ipfs.tech/concepts/ipns/) name. Anyone who knows the peer ID can read the list with `ipfs eduba show <peer ID>`, and anyone who has a CID from it can fetch that file.
+- It publishes the list of its [on-demand pins](#ondemandpinning), with their names, the node each was taken from, and for a file that [a trusted node passed on](eduba.md#trusting-a-collaborator) the node that one had it from, under its own [IPNS](https://docs.ipfs.tech/concepts/ipns/) name. Anyone who knows the peer ID can read the list with `ipfs eduba show <peer ID>`, and anyone who has a CID from it can fetch that file.
 - It pins a small marker file, the same on every node. The providers of that file are the visible nodes, which is how `ipfs eduba nodes` finds them.
-- For its [invite code](../EDUBA.md#invite-code), and for each one it accepted from another node, it adds a value to the list that is derived from the code and does not reveal it. For an accepted code it also pins a small file, by which the node that handed out the code finds it. A node has no invite code unless `ipfs eduba invite new` gave it one.
+- For its [invite code](eduba.md#invite-code), and for each one it accepted from another node, it adds a value to the list that is derived from the code and does not reveal it. For an accepted code it also pins a small file, by which the node that handed out the code finds it. A node has no invite code unless `ipfs eduba invite new` gave it one.
 
 The list uses the IPNS name of the node's own key. A node that already publishes something else under that name loses it once this option is on.
 
@@ -1340,7 +1340,7 @@ Type: `string`
 
 ### `Eduba.DropDelay`
 
-How long this node keeps a file after the node it took the file from, as its [collaborator](../EDUBA.md#collaborating), stopped listing it.
+How long this node keeps a file after the node it took the file from, as its [collaborator](eduba.md#collaborating), stopped listing it.
 
 A list gets shorter when its node removes a file. It also does by mistake, and when a node leaves: one that sets [`Eduba.Visible`](#edubavisible) to `false` publishes an empty list. With a delay none of that takes a file with it at once:
 
@@ -4966,7 +4966,7 @@ Reduces daemon overhead on the system by disabling optional swarm services.
 
 ### `eduba` profile
 
-Sets up a node for [Eduba](../EDUBA.md).
+Sets up a node for [Eduba](../README.md).
 
 - Enables [`Experimental.OnDemandPinningEnabled`](#experimentalondemandpinningenabled).
 - [`Provide.Strategy`](#providestrategy) set to `pinned`, so that provider counts match the copies of a CID.
