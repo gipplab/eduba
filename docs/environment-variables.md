@@ -20,6 +20,7 @@
   - [`IPFS_WAIT_REPO_LOCK`](#ipfs_wait_repo_lock)
   - [`IPFS_TELEMETRY`](#ipfs_telemetry)
   - [`DO_NOT_TRACK`](#do_not_track)
+  - [`EDUBA_BROWSER`](#eduba_browser)
   - [`HTTPS_PROXY`](#https_proxy)
   - [`HTTP_PROXY`](#http_proxy)
   - [`NO_PROXY`](#no_proxy)
@@ -233,6 +234,17 @@ export DO_NOT_TRACK=1
 ```
 
 [`IPFS_TELEMETRY`](#ipfs_telemetry) overrides this variable in both directions. `DO_NOT_TRACK` overrides the `Mode` set in the config file.
+
+## `EDUBA_BROWSER`
+
+With `1`, the daemon opens the UI of [Eduba](eduba.md) in the default browser once the RPC API answers.
+The launcher of a download sets it unless it is set already. A node that is started from the source tree, with `ipfs daemon` or in a container opens nothing.
+
+To start a download and leave the browser alone:
+
+```bash
+export EDUBA_BROWSER=0
+```
 
 ## `HTTPS_PROXY`
 

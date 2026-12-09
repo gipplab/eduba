@@ -62,10 +62,11 @@ jobs:
             *.zip) unzip -q ${{ matrix.archive }} ;;
             *) tar -xzf ${{ matrix.archive }} ;;
           esac
-      # Offline, so that the test node stays off the network.
+      # Offline, so that the test node stays off the network, and without a browser.
       - name: Start the node and load the UI
         env:
           EDUBA_PATH: ${{ runner.temp }}/eduba-data
+          EDUBA_BROWSER: 0
         run: |
           case ${{ matrix.archive }} in
             *.zip) cmd //c 'eduba\eduba.cmd --offline' & ;;

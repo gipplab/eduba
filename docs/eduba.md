@@ -8,6 +8,7 @@ The signs 𒂍𒁾𒁀 in the UI are outlines from Noto Sans Cuneiform (SIL Open
 ## A download
 
 A download creates its data in `.eduba` in your home folder (override with `EDUBA_PATH`) and runs until Ctrl+C or until its window is closed.
+Once the node is ready, its UI opens in your browser. To start without that, set [`EDUBA_BROWSER`](environment-variables.md#eduba_browser) to `0`.
 To update, run the command of the [README](../README.md#install) again, or unpack a newer archive over the old one. The data stays.
 
 The `ipfs` commands in this document work with a download too. Use the `ipfs` in the `eduba` folder and point it at the data of the node:
@@ -50,7 +51,7 @@ From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was
 - Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`. A file that a collaborator stops listing waits before it goes: `ipfs eduba unlisted` and [`Eduba.DropDelay`](config.md#edubadropdelay).
 - Trust in selected collaborators, see below: `ipfs eduba trust`. It extends a collaboration to the files that node took from others.
 - An invite code, see below: `ipfs eduba invite`. It starts a collaboration in both directions with everyone who has it.
-- The launcher `bin/eduba`, with `bin/eduba.cmd` for a download on Windows.
+- The launcher `bin/eduba`, with `bin/eduba.cmd` for a download on Windows. In a download it opens the UI in the browser, see [`EDUBA_BROWSER`](environment-variables.md#eduba_browser).
 - Downloads for macOS, Linux and Windows, see the [README](../README.md#install). `bin/eduba-dist` packs them. The workflow `.github/workflows/eduba-build.yml`, started by hand in the Actions tab, builds them, starts each one on its own platform and publishes them as a release.
 
 ## How the UI maps to the node

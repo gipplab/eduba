@@ -2,6 +2,10 @@ package cli
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -520,5 +524,52 @@ func TestEdubaInvite(t *testing.T) {
 
 		assert.Empty(t, host.IPFS("eduba", "invite", "welcome").Stdout.Trimmed())
 		assert.Empty(t, collaborators(host))
+	})
+}
+
+func TestEdubaBrowser(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows opens the browser with a command that a script cannot stand in for")
+	}
+
+	// start runs a daemon that finds a script in place of the commands that
+	// open a browser. The script notes the address it was given in a file.
+	start := func(t *testing.T, env map[string]string) (*harness.Node, string) {
+		dir := t.TempDir()
+		opened := filepath.Join(dir, "opened")
+		script := "#!/bin/sh\necho \"$1\" > \"" + opened + "\"\n"
+		for _, name := range []string{"open", "xdg-open"} {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755))
+		}
+		env["PATH"] = dir + string(os.PathListSeparator) + os.Getenv("PATH")
+
+		node := harness.NewT(t).NewNode().Init("--profile=test,eduba")
+		node.StartDaemonWithReq(harness.RunRequest{
+			Args:    []string{"--offline"},
+			CmdOpts: []harness.CmdOpt{harness.RunWithEnv(env)},
+		}, "")
+		t.Cleanup(func() { node.StopDaemon() })
+		return node, opened
+	}
+
+	t.Run("a daemon that was asked opens the UI", func(t *testing.T) {
+		t.Parallel()
+		node, opened := start(t, map[string]string{"EDUBA_BROWSER": "1"})
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			url, err := os.ReadFile(opened)
+			require.NoError(ct, err)
+			assert.Equal(ct, node.APIURL()+"/eduba", strings.TrimSpace(string(url)))
+		}, 10*time.Second, 100*time.Millisecond)
+	})
+
+	t.Run("a daemon that was not asked opens nothing", func(t *testing.T) {
+		t.Parallel()
+		for _, env := range []map[string]string{{}, {"EDUBA_BROWSER": "0"}} {
+			_, opened := start(t, env)
+			// the daemon answers by now, which is when it would have opened the UI
+			time.Sleep(time.Second)
+			assert.NoFileExists(t, opened)
+		}
 	})
 }

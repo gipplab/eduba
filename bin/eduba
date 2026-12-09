@@ -1,11 +1,14 @@
 #!/bin/sh
 # Starts an Eduba node. The node keeps its data in $EDUBA_PATH (default ~/.eduba).
-# A download has the ipfs binary next to this script. The source tree builds it on first use.
+# A download has the ipfs binary next to this script and opens the UI in the
+# browser, unless EDUBA_BROWSER=0. The source tree builds the binary on first use.
 set -e
 cd "$(dirname "$0")"
 export IPFS_PATH="${EDUBA_PATH:-$HOME/.eduba}"
 ipfs=./ipfs
-if [ ! -x "$ipfs" ]; then
+if [ -x "$ipfs" ]; then
+	export EDUBA_BROWSER="${EDUBA_BROWSER:-1}"
+else
 	cd ..
 	ipfs=cmd/ipfs/ipfs
 	[ -x "$ipfs" ] || make build

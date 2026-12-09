@@ -1,6 +1,11 @@
 package kubo
 
 import (
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+
 	oldcmds "github.com/ipfs/kubo/commands"
 	"github.com/ipfs/kubo/config"
 	"github.com/ipfs/kubo/core"
@@ -26,4 +31,35 @@ func startEduba(cctx *oldcmds.Context, node *core.IpfsNode) error {
 	go eduba.NewPublisher(api, node.OnDemandPinStore, ds, settings).Run(node.Context())
 	go eduba.NewCollaborators(api, node.Pinning, node.OnDemandPinStore, ds, node.OnDemandPinChecker, settings).Run(node.Context())
 	return nil
+}
+
+// browserEnv asks the daemon to open the UI. The launcher of a download sets
+// it, so a daemon that is started by hand, as a service or in a container
+// opens nothing.
+const browserEnv = "EDUBA_BROWSER"
+
+// openEduba shows the UI at url in the browser of the user.
+func openEduba(url string) {
+	if url == "" || os.Getenv(browserEnv) != "1" {
+		return
+	}
+	name, args := browserCommand(runtime.GOOS, url)
+	cmd := exec.Command(name, args...)
+	if err := cmd.Start(); err != nil {
+		fmt.Printf("Eduba: could not open the browser: %s\n", err)
+		return
+	}
+	go func() { _ = cmd.Wait() }()
+}
+
+// browserCommand is the command that opens url in the default browser.
+func browserCommand(goos, url string) (string, []string) {
+	switch goos {
+	case "darwin":
+		return "open", []string{url}
+	case "windows":
+		return "rundll32", []string{"url.dll,FileProtocolHandler", url}
+	default:
+		return "xdg-open", []string{url}
+	}
 }

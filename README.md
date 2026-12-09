@@ -13,18 +13,18 @@ Eduba is a fork of [Kubo](https://github.com/ipfs/kubo), so the files are in IPF
 On macOS and Linux, paste this into a terminal. It fetches the build for your machine and starts it:
 
 ```sh
-curl -L "https://github.com/gipplab/eduba/releases/latest/download/eduba-$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar -xz
-eduba/eduba
+curl -L "https://github.com/gipplab/eduba/releases/latest/download/eduba-$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar -xz && eduba/eduba
 ```
 
 On Windows, take `eduba-windows-amd64.zip` from the [latest release](https://github.com/gipplab/eduba/releases/latest), unpack it and double-click `eduba.cmd` in its `eduba` folder.
 
-The UI is at http://127.0.0.1:5001/eduba.
+Eduba opens in your browser, at http://127.0.0.1:5001/eduba.
 
 <details>
 <summary>If it does not start</summary>
 
 - Eduba uses the same ports as Kubo, so stop a running Kubo or IPFS Desktop first.
+- A folder `eduba` that an earlier download by hand left behind can be in the way of the command. Move it to the Trash and run the command again.
 - The builds are not signed. macOS therefore refuses an archive that came through a browser: "Apple could not verify "eduba" is free of malware that may harm your Mac or compromise your privacy." Choose "Done" and fetch the build as above, or remove the mark of the download: `xattr -dr com.apple.quarantine ~/Downloads/eduba`.
 - Windows may show "Windows protected your PC": choose "More info", then "Run anyway". When the firewall asks about `ipfs.exe`, allow it, so that other nodes can reach yours.
 

@@ -860,6 +860,7 @@ func serveHTTPApi(req *cmds.Request, cctx *oldcmds.Context) (<-chan error, error
 		fmt.Printf("RPC API access is limited by the rules defined in API.Authorizations\n")
 	}
 
+	var edubaURL string
 	for _, listener := range listeners {
 		// we might have listened to /tcp/0 - let's see what we are listing on
 		fmt.Printf("RPC API server listening on %s\n", listener.Multiaddr())
@@ -876,6 +877,9 @@ func serveHTTPApi(req *cmds.Request, cctx *oldcmds.Context) (<-chan error, error
 			}
 			fmt.Printf("WebUI: http://%s/webui\n", rpc)
 			fmt.Printf("Eduba: http://%s/eduba\n", rpc)
+			if edubaURL == "" {
+				edubaURL = "http://" + rpc + "/eduba"
+			}
 		}
 	}
 
@@ -947,6 +951,7 @@ func serveHTTPApi(req *cmds.Request, cctx *oldcmds.Context) (<-chan error, error
 		if err := node.Repo.SetAPIAddr(rewriteMaddrToUseLocalhostIfItsAny(listeners[0].Multiaddr())); err != nil {
 			return nil, fmt.Errorf("serveHTTPApi: SetAPIAddr() failed: %w", err)
 		}
+		openEduba(edubaURL)
 	}
 
 	go func() {
