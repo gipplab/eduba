@@ -24,6 +24,6 @@ func startEduba(cctx *oldcmds.Context, node *core.IpfsNode) error {
 	}
 	ds := node.Repo.Datastore()
 	go eduba.NewPublisher(api, node.OnDemandPinStore, ds, settings).Run(node.Context())
-	go eduba.NewCollaborators(api, node.Pinning, node.OnDemandPinStore, ds, node.OnDemandPinChecker).Run(node.Context())
+	go eduba.NewCollaborators(api, node.Pinning, node.OnDemandPinStore, ds, node.OnDemandPinChecker, settings).Run(node.Context())
 	return nil
 }

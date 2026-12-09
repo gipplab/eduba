@@ -37,7 +37,7 @@ From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was
 - A rule for a node whose storage is full, see below: [`OnDemandPinning.MakeRoom`](docs/config.md#ondemandpinningmakeroom). The profile turns it on.
 - Visible nodes, see [`Eduba.Visible`](docs/config.md#edubavisible). A visible node publishes the list of its files under its IPNS name, with the alias from [`Eduba.Alias`](docs/config.md#edubaalias). `ipfs eduba nodes` finds visible nodes and `ipfs eduba show <peer ID>` reads what one publishes. The profile makes a node visible.
 - A list of other nodes that stay in view until they are forgotten: `ipfs eduba peer`.
-- Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`.
+- Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`. A file that a collaborator stops listing waits before it goes: `ipfs eduba unlisted` and [`Eduba.DropDelay`](docs/config.md#edubadropdelay).
 - Trust in selected collaborators, see below: `ipfs eduba trust`. It extends a collaboration to the files that node took from others.
 - An invite code, see below: `ipfs eduba invite`. It starts a collaboration in both directions with everyone who has it.
 - The launcher `bin/eduba`.
@@ -125,7 +125,7 @@ Switching it off is one command and needs no restart:
 $ ipfs config --json Eduba.Visible false
 ```
 
-The node then replaces its list with an empty one, and the UI shows "invisible" at the top. What others read before stays with them.
+The node then replaces its list with an empty one, and the UI shows "invisible" at the top. What others read before stays with them, and its collaborators keep its files for 72 hours more.
 
 A repository that was set up for Eduba before nodes became visible stays invisible until the profile is applied again or the option is set to `true`.
 
@@ -140,7 +140,8 @@ $ ipfs eduba collab add <peer ID>
 $ ipfs eduba collab ls
 ```
 
-- The list of a collaborator is read every 5 minutes. A file it no longer lists is let go here too.
+- The list of a collaborator is read every 5 minutes.
+- A file it no longer lists is let go here too, but not at once. A list can get shorter by mistake, and a node that leaves may empty its list on the way out. The file stays for 72 hours, [`Eduba.DropDelay`](docs/config.md#edubadropdelay), and goes when the list still lacks it after that. Listed again, it stays. `ipfs eduba unlisted` shows what is waiting, and the UI marks such a file as "released soon".
 - Files that the collaborator took from third nodes are left out. Trusting a node does not extend to the nodes it trusts, unless you say so for that node, see [below](#trusting-a-collaborator).
 - A file that is registered here already stays as it is, under the name it has here. It does not count as taken from the collaborator, so it stays when the collaborator drops it and when the collaboration ends.
 - A node that cannot be reached keeps its place, and its files stay registered. That is the case collaboration is there for.

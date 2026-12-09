@@ -8,6 +8,7 @@ import (
 
 	"github.com/ipfs/go-cid"
 	cmds "github.com/ipfs/go-ipfs-cmds"
+	"github.com/ipfs/kubo/config"
 	cmdenv "github.com/ipfs/kubo/core/commands/cmdenv"
 	"github.com/ipfs/kubo/eduba"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -36,13 +37,14 @@ invite code starts a collaboration in both directions.
 `,
 	},
 	Subcommands: map[string]*cmds.Command{
-		"nodes":  edubaNodesCmd,
-		"show":   edubaShowCmd,
-		"peer":   edubaPeerCmd,
-		"collab": edubaCollabCmd,
-		"trust":  edubaTrustCmd,
-		"invite": edubaInviteCmd,
-		"block":  edubaBlockCmd,
+		"nodes":    edubaNodesCmd,
+		"show":     edubaShowCmd,
+		"peer":     edubaPeerCmd,
+		"collab":   edubaCollabCmd,
+		"unlisted": edubaUnlistedCmd,
+		"trust":    edubaTrustCmd,
+		"invite":   edubaInviteCmd,
+		"block":    edubaBlockCmd,
 	},
 }
 
@@ -200,7 +202,12 @@ func edubaCollaborators(req *cmds.Request, env cmds.Environment) (*eduba.Collabo
 	if err != nil {
 		return nil, err
 	}
-	return eduba.NewCollaborators(api, n.Pinning, n.OnDemandPinStore, n.Repo.Datastore(), n.OnDemandPinChecker), nil
+	cfg, err := n.Repo.Config()
+	if err != nil {
+		return nil, err
+	}
+	settings := func() config.Eduba { return cfg.Eduba }
+	return eduba.NewCollaborators(api, n.Pinning, n.OnDemandPinStore, n.Repo.Datastore(), n.OnDemandPinChecker, settings), nil
 }
 
 // edubaReplicating is edubaCollaborators for a command that starts a
@@ -320,10 +327,11 @@ var edubaCollabCmd = &cmds.Command{
 		Tagline: "Manage the nodes this node collaborates with.",
 		ShortDescription: `
 Collaborating is a matter of trust. This node registers every file the other
-node adds, now and later, without asking again, and it lets go of a file once
-the other node no longer lists it. Files the other node took from third
-nodes are left out, unless 'ipfs eduba trust add' extends the collaboration
-to them.
+node adds, now and later, without asking again. It lets go of a file that
+the other node no longer lists once Eduba.DropDelay has passed, and 'ipfs
+eduba unlisted' shows the files that wait for that. Files the other node
+took from third nodes are left out, unless 'ipfs eduba trust add' extends
+the collaboration to them.
 
 'ipfs eduba block add' keeps a single file out.
 `,
@@ -408,6 +416,57 @@ var edubaCollabLsCmd = &cmds.Command{
 	Type:     EdubaNodeOutput{},
 	Run:      edubaPeerList((*eduba.Collaborators).List),
 	Encoders: edubaNodeEncoders,
+}
+
+type EdubaUnlistedOutput struct {
+	Cid    string
+	From   string
+	DropAt string
+}
+
+var edubaUnlistedCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "List the files that their collaborator no longer lists.",
+		ShortDescription: `
+A file that a collaborator stops listing is not removed at once. A list can
+get shorter by mistake, and a node that leaves may empty its list on the way
+out. The file stays for Eduba.DropDelay, 72 hours unless that was changed.
+It is removed when the list is read after that time and still lacks the
+file, and it stays for good when the collaborator lists it again.
+
+Shows each such file with the collaborator and the time from which it can be
+removed. A collaborator that cannot be read keeps all its files.
+`,
+	},
+	Type: EdubaUnlistedOutput{},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		collaborators, err := edubaCollaborators(req, env)
+		if err != nil {
+			return err
+		}
+		waiting, err := collaborators.Unlisted(req.Context)
+		if err != nil {
+			return err
+		}
+		for _, file := range waiting {
+			out := EdubaUnlistedOutput{
+				Cid:    file.Cid.String(),
+				From:   file.From.String(),
+				DropAt: file.DropAt.Format(time.RFC3339),
+			}
+			if err := res.Emit(&out); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
+	Encoders: cmds.EncoderMap{
+		cmds.Text: cmds.MakeTypedEncoder(func(req *cmds.Request, w io.Writer, out *EdubaUnlistedOutput) error {
+			_, err := fmt.Fprintf(w, "%s  from=%s  drop-at=%s\n", out.Cid, out.From, out.DropAt)
+			return err
+		}),
+	},
 }
 
 var edubaTrustCmd = &cmds.Command{

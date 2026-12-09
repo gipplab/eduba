@@ -12,6 +12,7 @@ import (
 	"github.com/ipfs/go-cid"
 	"github.com/ipfs/go-datastore"
 	"github.com/ipfs/go-datastore/query"
+	"github.com/ipfs/kubo/config"
 	coreiface "github.com/ipfs/kubo/core/coreiface"
 	"github.com/ipfs/kubo/core/coreiface/options"
 	"github.com/ipfs/kubo/ondemandpin"
@@ -30,6 +31,10 @@ var (
 	collaboratorsKey = datastore.NewKey("/eduba/collaborators")
 	trustedKey       = datastore.NewKey("/eduba/trusted")
 	blockedKey       = datastore.NewKey("/eduba/blocked")
+
+	// unlistedKey holds, by collaborator and CID, when a file was first
+	// missing from the list of the collaborator it was taken from.
+	unlistedKey = datastore.NewKey("/eduba/unlisted")
 )
 
 var (
@@ -45,15 +50,18 @@ var (
 // It keeps no state of its own besides the datastore, so the daemon and the
 // commands each use their own.
 type Collaborators struct {
-	api     coreiface.CoreAPI
-	pins    pin.Pinner
-	store   *ondemandpin.Store
-	ds      datastore.Datastore
-	checker *ondemandpin.Checker // nil while on-demand pinning is disabled
+	api      coreiface.CoreAPI
+	pins     pin.Pinner
+	store    *ondemandpin.Store
+	ds       datastore.Datastore
+	checker  *ondemandpin.Checker // nil while on-demand pinning is disabled
+	settings func() config.Eduba
 }
 
-func NewCollaborators(api coreiface.CoreAPI, pins pin.Pinner, store *ondemandpin.Store, ds datastore.Datastore, checker *ondemandpin.Checker) *Collaborators {
-	return &Collaborators{api: api, pins: pins, store: store, ds: ds, checker: checker}
+// NewCollaborators asks for the settings whenever it needs them, so a
+// changed setting applies without a restart.
+func NewCollaborators(api coreiface.CoreAPI, pins pin.Pinner, store *ondemandpin.Store, ds datastore.Datastore, checker *ondemandpin.Checker, settings func() config.Eduba) *Collaborators {
+	return &Collaborators{api: api, pins: pins, store: store, ds: ds, checker: checker, settings: settings}
 }
 
 // Run follows the collaborators and welcomes the nodes that accepted the
@@ -204,11 +212,112 @@ func (c *Collaborators) mirror(ctx context.Context, id peer.ID, state State) err
 		}
 	}
 
-	// what id no longer publishes is let go
-	return c.dropFrom(ctx, id, func(rec ondemandpin.Record) bool {
-		_, ok := listed[rec.Cid]
-		return !ok
-	})
+	return c.letGo(ctx, id, listed)
+}
+
+// UnlistedFile is a file that the collaborator it was taken from no longer
+// lists.
+type UnlistedFile struct {
+	Cid    cid.Cid
+	From   peer.ID
+	DropAt time.Time // from then on this node lets go of it, if it is still not listed
+}
+
+// letGo drops what id no longer lists, once that has lasted for the drop
+// delay and id still does not list it. A list that got shorter by mistake,
+// or that a node emptied on its way out, takes nothing with it at once.
+func (c *Collaborators) letGo(ctx context.Context, id peer.ID, listed map[cid.Cid]struct{}) error {
+	marks := unlistedKey.ChildString(id.String())
+	since, err := c.unlistedSince(ctx, marks)
+	if err != nil {
+		return err
+	}
+	records, err := c.store.List(ctx)
+	if err != nil {
+		return err
+	}
+	delay := c.dropDelay()
+	now := time.Now()
+
+	for _, rec := range records {
+		if rec.From != id {
+			continue
+		}
+		mark := marks.ChildString(rec.Cid.String())
+		first, marked := since[rec.Cid]
+		delete(since, rec.Cid)
+		_, there := listed[rec.Cid]
+
+		switch {
+		case there && marked: // listed again
+			err = c.ds.Delete(ctx, mark)
+		case there:
+		case !marked && delay > 0: // the wait starts
+			err = c.ds.Put(ctx, mark, []byte(now.UTC().Format(time.RFC3339)))
+		case now.Sub(first) >= delay: // the wait is over, or there is none
+			if err = c.drop(ctx, rec.Cid); err == nil {
+				err = c.ds.Delete(ctx, mark)
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+
+	// what is left marks files that went another way
+	for gone := range since {
+		if err := c.ds.Delete(ctx, marks.ChildString(gone.String())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Collaborators) dropDelay() time.Duration {
+	settings := c.settings()
+	return settings.DropDelay.WithDefault(config.DefaultEdubaDropDelay)
+}
+
+// unlistedSince returns when each file below parent, which is unlistedKey
+// or the part of it for one collaborator, was first missing from a list.
+func (c *Collaborators) unlistedSince(ctx context.Context, parent datastore.Key) (map[cid.Cid]time.Time, error) {
+	entries, err := c.entries(ctx, query.Query{Prefix: parent.String()})
+	if err != nil {
+		return nil, err
+	}
+	since := make(map[cid.Cid]time.Time, len(entries))
+	for _, entry := range entries {
+		target, err := cid.Decode(datastore.RawKey(entry.Key).BaseNamespace())
+		if err != nil {
+			return nil, err
+		}
+		first, err := time.Parse(time.RFC3339, string(entry.Value))
+		if err != nil {
+			return nil, err
+		}
+		since[target] = first
+	}
+	return since, nil
+}
+
+// Unlisted returns the files that are waiting to be let go.
+func (c *Collaborators) Unlisted(ctx context.Context) ([]UnlistedFile, error) {
+	since, err := c.unlistedSince(ctx, unlistedKey)
+	if err != nil {
+		return nil, err
+	}
+	records, err := c.store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	delay := c.dropDelay()
+	var waiting []UnlistedFile
+	for _, rec := range records {
+		if first, marked := since[rec.Cid]; marked {
+			waiting = append(waiting, UnlistedFile{Cid: rec.Cid, From: rec.From, DropAt: first.Add(delay)})
+		}
+	}
+	return waiting, nil
 }
 
 // Trust extends the collaboration with id to the files that id took from
@@ -263,6 +372,10 @@ func (c *Collaborators) Remove(ctx context.Context, id peer.ID, prune bool) erro
 		return err
 	}
 	if err := c.ds.Delete(ctx, trustedKey.ChildString(id.String())); err != nil {
+		return err
+	}
+	// what is kept of its files no longer waits to be let go
+	if err := c.clear(ctx, unlistedKey.ChildString(id.String())); err != nil {
 		return err
 	}
 	if len(secret) > 0 {
@@ -367,11 +480,7 @@ func (c *Collaborators) drop(ctx context.Context, target cid.Cid) error {
 
 // names returns the last part of every key below parent.
 func (c *Collaborators) names(ctx context.Context, parent datastore.Key) ([]string, error) {
-	results, err := c.ds.Query(ctx, query.Query{Prefix: parent.String(), KeysOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	entries, err := results.Rest()
+	entries, err := c.entries(ctx, query.Query{Prefix: parent.String(), KeysOnly: true})
 	if err != nil {
 		return nil, err
 	}
@@ -380,4 +489,26 @@ func (c *Collaborators) names(ctx context.Context, parent datastore.Key) ([]stri
 		names = append(names, datastore.RawKey(entry.Key).BaseNamespace())
 	}
 	return names, nil
+}
+
+func (c *Collaborators) entries(ctx context.Context, q query.Query) ([]query.Entry, error) {
+	results, err := c.ds.Query(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	return results.Rest()
+}
+
+// clear removes every key below parent.
+func (c *Collaborators) clear(ctx context.Context, parent datastore.Key) error {
+	entries, err := c.entries(ctx, query.Query{Prefix: parent.String(), KeysOnly: true})
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := c.ds.Delete(ctx, datastore.RawKey(entry.Key)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

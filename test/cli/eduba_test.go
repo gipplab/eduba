@@ -52,6 +52,14 @@ func TestEduba(t *testing.T) {
 	})
 }
 
+// edubaDropDelay sets how long node keeps a file that a collaborator no
+// longer lists.
+func edubaDropDelay(node *harness.Node, delay time.Duration) {
+	node.UpdateConfig(func(cfg *config.Config) {
+		cfg.Eduba.DropDelay = *config.NewOptionalDuration(delay)
+	})
+}
+
 // edubaRegister adds a file and registers it for on-demand pinning.
 func edubaRegister(node *harness.Node, content, name string, args ...string) string {
 	cid := node.IPFSAddStr(content, "--pin=false")
@@ -128,8 +136,11 @@ func TestEdubaCollaboration(t *testing.T) {
 	// Two connected nodes. The first one has a file, and more if prepare
 	// registers them: what is there before the daemon starts is in the
 	// first list it publishes.
+	// The second node lets go at once of what the first no longer lists,
+	// unless prepare gives it a drop delay.
 	start := func(t *testing.T, prepare func(first, second *harness.Node)) (first, second *harness.Node, cid string) {
 		nodes := harness.NewT(t).NewNodes(2).Init("--profile=test,eduba")
+		edubaDropDelay(nodes[1], 0)
 		cid = edubaRegister(nodes[0], "replicated in "+t.Name(), "notes.txt")
 		if prepare != nil {
 			prepare(nodes[0], nodes[1])
@@ -172,6 +183,42 @@ func TestEdubaCollaboration(t *testing.T) {
 			assert.NotContains(ct, registered, cid)
 			assert.Contains(ct, registered, later)
 		})
+	})
+
+	t.Run("a file that a collaborator no longer lists stays for the drop delay", func(t *testing.T) {
+		t.Parallel()
+		const delay = 10 * time.Second
+		first, second, cid := start(t, func(_, second *harness.Node) { edubaDropDelay(second, delay) })
+		follow(t, second, first, func(ct *assert.CollectT, registered string) {
+			assert.Contains(ct, registered, cid)
+		})
+		unlisted := func() string { return second.RunIPFS("eduba", "unlisted").Stdout.Trimmed() }
+		assert.Empty(t, unlisted())
+
+		// the file waits, and stays for good when it is listed again
+		first.IPFS("pin", "ondemand", "rm", cid)
+		follow(t, second, first, func(ct *assert.CollectT, registered string) {
+			assert.Contains(ct, unlisted(), cid+"  from="+first.PeerID().String()+"  drop-at=")
+		})
+		assert.Contains(t, registered(second), cid)
+
+		first.IPFS("pin", "ondemand", "add", "--name", "notes.txt", cid)
+		follow(t, second, first, func(ct *assert.CollectT, registered string) {
+			assert.Empty(ct, unlisted())
+		})
+
+		// unlisted for longer than the delay, it goes
+		first.IPFS("pin", "ondemand", "rm", cid)
+		follow(t, second, first, func(ct *assert.CollectT, registered string) {
+			assert.NotEmpty(ct, unlisted())
+		})
+		marked := time.Now()
+		assert.Contains(t, registered(second), cid)
+		follow(t, second, first, func(ct *assert.CollectT, registered string) {
+			assert.NotContains(ct, registered, cid)
+		})
+		assert.Greater(t, time.Since(marked), delay/2)
+		assert.Empty(t, unlisted())
 	})
 
 	t.Run("what a collaborator took from a third node is left out", func(t *testing.T) {

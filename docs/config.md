@@ -62,6 +62,7 @@ config file at runtime.
     - [`Eduba.Visible`](#edubavisible)
     - [`Eduba.Alias`](#edubaalias)
     - [`Eduba.ShareGateway`](#edubasharegateway)
+    - [`Eduba.DropDelay`](#edubadropdelay)
   - [`Experimental`](#experimental)
     - [`Experimental.Libp2pStreamMounting`](#experimentallibp2pstreammounting)
     - [`Experimental.OnDemandPinningEnabled`](#experimentalondemandpinningenabled)
@@ -1285,7 +1286,7 @@ in the [new mDNS implementation](https://github.com/libp2p/zeroconf#readme).
 
 ## `Eduba`
 
-Options for [Eduba](../EDUBA.md), which shows other nodes what this node replicates.
+Options for [Eduba](../EDUBA.md), which shows other nodes what this node replicates and follows the nodes it collaborates with.
 
 ### `Eduba.Visible`
 
@@ -1336,6 +1337,30 @@ Default: empty. The [`eduba` profile](#eduba-profile) sets it to `inbrowser.link
 A browser reaches only nodes that are reachable from the internet over a transport it speaks. A file that is held only by nodes behind a router does not open through such a gateway until a reachable node holds it too.
 
 Type: `string`
+
+### `Eduba.DropDelay`
+
+How long this node keeps a file after the node it took the file from, as its [collaborator](../EDUBA.md#collaborating), stopped listing it.
+
+A list gets shorter when its node removes a file. It also does by mistake, and when a node leaves: one that sets [`Eduba.Visible`](#edubavisible) to `false` publishes an empty list. With a delay none of that takes a file with it at once:
+
+- The file stays registered and pinned, and `ipfs eduba unlisted` shows it with the time from which it can go.
+- It is removed when the list is read after that time and still lacks the file. A node that cannot be read keeps all its files.
+- When the node lists the file again, it stays.
+
+Ending a collaboration, taking back trust and blocking a file act at once. Those are decisions made on this node.
+
+The default outlasts the 48h for which the DHT lists a provider that is gone, as [`OnDemandPinning.UnpinGracePeriod`](#ondemandpinningunpingraceperiod) does. To let go of a file as soon as its node no longer lists it:
+
+```console
+$ ipfs config Eduba.DropDelay 0s
+```
+
+The option is read with every list, so a change applies without a restart.
+
+Default: `"72h"`
+
+Type: `optionalDuration`
 
 ## `Experimental`
 

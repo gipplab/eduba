@@ -22,6 +22,7 @@ let peers = new Set() // peer IDs of the nodes that were added and not forgotten
 let collaborators = new Set() // peer IDs of the nodes this one collaborates with
 let trusted = new Set() // peer IDs of the collaborators whose taken files are replicated too
 let blocked = new Set() // Cids that collaborations leave out
+let unlisted = new Map() // Cid -> when this node lets go of a file that its node no longer lists
 let self = '' // peer ID of this node
 let alias = '' // the name this node gives itself
 let invite = '' // the invite code of this node, empty without one
@@ -64,10 +65,13 @@ function describe (file) {
   else if (!here && file.LastResult === 'storage-limit') note = 'no space left here'
   else if (!here && others > 0 && others < target) note = 'getting a copy'
 
-  // the node lets go of its copy on that day, if the others still hold theirs
-  const leaving = here && !always && file.UnpinAt ? day(file.UnpinAt) : ''
+  // the node lets go of its copy on that day, if the others still hold theirs.
+  // A file that its node no longer lists goes altogether, if it stays unlisted.
+  const dropAt = unlisted.get(file.Cid)
+  const releaseAt = here && !always ? file.UnpinAt : ''
+  const leaving = dropAt || releaseAt ? day(dropAt || releaseAt) : ''
 
-  return { name: title(file), here, leaving, others, note }
+  return { name: title(file), here, leaving, unlisted: Boolean(dropAt), others, note }
 }
 
 function day (iso) {
@@ -103,8 +107,10 @@ function copies (view) {
   else row.ariaLabel = `${surplus ? 'more than ' : ''}${others} other ${others === 1 ? 'copy' : 'copies'}, ${view.here ? 'one' : 'none'} on this device`
 
   if (view.leaving) {
-    row.ariaLabel += `, released on ${view.leaving}`
-    row.title = `This device releases its copy on ${view.leaving}`
+    row.ariaLabel += `, ${view.unlisted ? 'removed' : 'released'} on ${view.leaving}`
+    row.title = view.unlisted
+      ? `Its node no longer lists this file. This device removes it on ${view.leaving}`
+      : `This device releases its copy on ${view.leaving}`
   }
   if (view.note) {
     row.ariaLabel += `, ${view.note}`
@@ -750,13 +756,15 @@ function look (id) {
 
 async function findNodes () {
   try {
-    const [added, joined, further, left, [own]] = await Promise.all([
-      api('eduba/peer/ls'), api('eduba/collab/ls'), api('eduba/trust/ls'), api('eduba/block/ls'), api('eduba/invite/show')
+    const [added, joined, further, left, waiting, [own]] = await Promise.all([
+      api('eduba/peer/ls'), api('eduba/collab/ls'), api('eduba/trust/ls'), api('eduba/block/ls'),
+      api('eduba/unlisted'), api('eduba/invite/show')
     ])
     peers = new Set(added.map((peer) => peer.ID))
     collaborators = new Set(joined.map((peer) => peer.ID))
     trusted = new Set(further.map((peer) => peer.ID))
     blocked = new Set(left.map((entry) => entry.Cid))
+    unlisted = new Map(waiting.map((file) => [file.Cid, file.DropAt]))
     invite = own.Code
     showInvite()
     draw()

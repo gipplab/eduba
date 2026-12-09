@@ -170,7 +170,8 @@ func (c *Collaborators) NewInvite(ctx context.Context) (string, error) {
 	if err := c.ds.Put(ctx, inviteKey, secret); err != nil {
 		return "", err
 	}
-	if err := c.forgetInvited(ctx); err != nil {
+	// the new invite may bring in a node that the one before brought in
+	if err := c.clear(ctx, invitedKey); err != nil {
 		return "", err
 	}
 	return c.InviteCode(ctx)
@@ -181,22 +182,7 @@ func (c *Collaborators) Withdraw(ctx context.Context) error {
 	if err := c.ds.Delete(ctx, inviteKey); err != nil {
 		return err
 	}
-	return c.forgetInvited(ctx)
-}
-
-// forgetInvited lets the next invite bring in a node that an earlier one
-// brought in.
-func (c *Collaborators) forgetInvited(ctx context.Context) error {
-	names, err := c.names(ctx, invitedKey)
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		if err := c.ds.Delete(ctx, invitedKey.ChildString(name)); err != nil {
-			return err
-		}
-	}
-	return nil
+	return c.clear(ctx, invitedKey)
 }
 
 // Accept starts collaborating with the node that handed out code and keeps
