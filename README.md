@@ -1,228 +1,279 @@
-<h1 align="center">
-  <br>
-  <a href="https://github.com/ipfs/kubo/blob/master/docs/logo/"><img src="https://user-images.githubusercontent.com/157609/250148884-d6d12db8-fdcf-4be3-8546-2550b69845d8.png" alt="Kubo logo" title="Kubo logo" width="200"></a>
-  <br>
-  Kubo: IPFS Implementation in Go
-  <br>
-</h1>
+# Eduba
 
-<p align="center" style="font-size: 1.2rem;">The first implementation of IPFS.</p>
+Eduba is a fork of [Kubo](https://github.com/ipfs/kubo) that coordinates replication in IPFS.
+A node keeps a copy of a file while too few others do, and lets go of it once enough others have it.
 
-<p align="center">
-  <a href="https://ipfs.tech"><img src="https://img.shields.io/badge/project-IPFS-blue.svg?style=flat-square" alt="Official Part of IPFS Project"></a>
-  <a href="https://discuss.ipfs.tech"><img alt="Discourse Forum" src="https://img.shields.io/discourse/posts?server=https%3A%2F%2Fdiscuss.ipfs.tech"></a>
-  <a href="https://docs.ipfs.tech/community/"><img alt="Matrix" src="https://img.shields.io/matrix/ipfs-space%3Aipfs.io?server_fqdn=matrix.org"></a>
-  <a href="https://github.com/ipfs/kubo/actions"><img src="https://img.shields.io/github/actions/workflow/status/ipfs/kubo/gobuild.yml?branch=master"></a>
-  <a href="https://github.com/ipfs/kubo/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/ipfs/kubo?filter=!*rc*"></a>
-</p>
+You add files in a web UI. Other nodes see which files your node holds. They replicate single ones, or collaborate with your node and replicate all of them.
 
-<hr />
+The name is Sumerian, *é-dub-ba*: the school where scribes kept texts alive by copying them.
+The signs 𒂍𒁾𒁀 in the UI are outlines from Noto Sans Cuneiform (SIL Open Font License).
 
-<p align="center">
-<b><a href="#what-is-kubo">What is Kubo?</a></b> | <b><a href="#quick-taste">Quick Taste</a></b> | <b><a href="#install">Install</a></b> | <b><a href="#documentation">Documentation</a></b> | <b><a href="#development">Development</a></b> | <b><a href="#getting-help">Getting Help</a></b>
-</p>
+## Install a download
 
-## What is Kubo?
+A download runs without Go and without the source. The [latest release](https://github.com/gipplab/eduba/releases/latest) has one archive per platform:
 
-Kubo was the first [IPFS](https://docs.ipfs.tech/concepts/what-is-ipfs/) implementation and is the [most widely used one today](https://probelab.io/ipfs/topology/#chart-agent-types-avg). It takes an opinionated approach to content-addressing ([CIDs](https://docs.ipfs.tech/concepts/glossary/#cid), [DAGs](https://docs.ipfs.tech/concepts/glossary/#dag)) that maximizes interoperability: [UnixFS](https://docs.ipfs.tech/concepts/glossary/#unixfs) for files and directories, [HTTP Gateways](https://docs.ipfs.tech/concepts/glossary/#gateway) for web browsers, [Bitswap](https://docs.ipfs.tech/concepts/glossary/#bitswap) and [HTTP](https://specs.ipfs.tech/http-gateways/trustless-gateway/) for verifiable data transfer.
+| Platform          | Archive                     |
+|-------------------|-----------------------------|
+| macOS, Apple chip | `eduba-darwin-arm64.tar.gz` |
+| macOS, Intel chip | `eduba-darwin-amd64.tar.gz` |
+| Linux, x86-64     | `eduba-linux-amd64.tar.gz`  |
+| Linux, ARM        | `eduba-linux-arm64.tar.gz`  |
+| Windows           | `eduba-windows-amd64.zip`   |
 
-**Features:**
-
-- Runs an IPFS node as a network service (LAN [mDNS](https://github.com/libp2p/specs/blob/master/discovery/mdns.md) and WAN [Amino DHT](https://docs.ipfs.tech/concepts/glossary/#dht))
-- [Command-line interface](https://docs.ipfs.tech/reference/kubo/cli/) (`ipfs --help`)
-- [WebUI](https://github.com/ipfs/ipfs-webui/#readme) for node management
-- [HTTP Gateway](https://specs.ipfs.tech/http-gateways/) for trusted and [trustless](https://docs.ipfs.tech/reference/http/gateway/#trustless-verifiable-retrieval) content retrieval
-- [HTTP RPC API](https://docs.ipfs.tech/reference/kubo/rpc/) to control the daemon
-- [HTTP Routing V1](https://specs.ipfs.tech/routing/http-routing-v1/) client and server for [delegated routing](./docs/delegated-routing.md)
-- [FUSE mounts](./docs/fuse.md) for mounting `/ipfs`, `/ipns`, and `/mfs` as local filesystems (experimental)
-- [Content blocking](./docs/content-blocking.md) for public node operators
-
-**Other IPFS implementations:** [Helia](https://github.com/ipfs/helia) (JavaScript), [more...](https://docs.ipfs.tech/concepts/ipfs-implementations/)
-
-## Quick Taste
-
-After [installing Kubo](#install), verify it works:
+On macOS and Linux, unpack and start it in a terminal:
 
 ```console
-$ ipfs init --profile=unixfs-v1-2025
-generating ED25519 keypair...done
-peer identity: 12D3KooWGcSLQdLDBi2BvoP8WnpdHvhWPbxpGcqkf93rL2XMZK7R
-
-$ ipfs daemon &
-Daemon is ready
-
-$ echo "hello IPFS" | ipfs add -q
-bafkreicouv3sksjuzxb3rbb6rziy6duakk2aikegsmtqtz5rsuppjorxsa
-
-$ ipfs cat bafkreicouv3sksjuzxb3rbb6rziy6duakk2aikegsmtqtz5rsuppjorxsa
-hello IPFS
+$ cd ~/Downloads
+$ tar -xzf eduba-darwin-arm64.tar.gz
+$ eduba/eduba
 ```
 
-Verify this CID is provided by your node to the IPFS network: <https://check.ipfs.network/?cid=bafkreicouv3sksjuzxb3rbb6rziy6duakk2aikegsmtqtz5rsuppjorxsa>
+On Windows, unpack the archive and double-click `eduba.cmd` in its `eduba` folder.
 
-See `ipfs add --help` for all import options. Ready for more? Follow the [command-line quick start](https://docs.ipfs.tech/how-to/command-line-quick-start/).
+The node creates its data in `.eduba` in your home folder (override with `EDUBA_PATH`) and runs until Ctrl+C or until its window is closed.
+The UI is at http://127.0.0.1:5001/eduba.
+Eduba uses the same ports as Kubo, so stop a running Kubo or IPFS Desktop first.
+To update, unpack a newer archive over the old one. The data stays.
 
-## Install
+The builds are not signed, so the system may object to the first start:
 
-Follow the [official installation guide](https://docs.ipfs.tech/install/command-line/), or choose: [prebuilt binary](#official-prebuilt-binaries) | [Docker](#docker) | [package manager](#package-managers) | [from source](#build-from-source).
+- macOS starts a build that was unpacked with `tar` as above. After a double click on the archive it refuses instead, because it cannot check the files for malicious software. Close that message with "Done" and remove the mark of the download: `xattr -dr com.apple.quarantine ~/Downloads/eduba`.
+- Windows may show "Windows protected your PC": choose "More info", then "Run anyway". When the firewall asks about `ipfs.exe`, allow it, so that other nodes can reach yours.
 
-Prefer a GUI? Try [IPFS Desktop](https://docs.ipfs.tech/install/ipfs-desktop/) and/or [IPFS Companion](https://docs.ipfs.tech/install/ipfs-companion/).
-
-### Minimal System Requirements
-
-Kubo runs on most Linux, macOS, and Windows systems. For optimal performance, we recommend at least 6 GB of RAM and 2 CPU cores (more is ideal, as Kubo is highly parallel).
-
-> [!IMPORTANT]
-> Larger pinsets require additional memory, with an estimated ~1 GiB of RAM per 20 million items for reproviding to the Amino DHT.
-
-> [!CAUTION]
-> Systems with less than the recommended memory may experience instability, frequent OOM errors or restarts, and missing data announcement (reprovider window), which can make data fully or partially inaccessible to other peers. Running Kubo on underprovisioned hardware is at your own risk.
-
-For running Kubo on constrained hardware such as a Raspberry Pi, see [Kubo on low-memory devices](docs/production/low-memory.md).
-
-### Official Prebuilt Binaries
-
-Download from https://dist.ipfs.tech#kubo or [GitHub Releases](https://github.com/ipfs/kubo/releases/latest).
-
-### Docker
-
-Official images are published at https://hub.docker.com/r/ipfs/kubo/: [![Docker Image Version (latest semver)](https://img.shields.io/docker/v/ipfs/kubo?color=blue&label=kubo%20docker%20image&logo=docker&sort=semver&style=flat-square&cacheSeconds=3600)](https://hub.docker.com/r/ipfs/kubo/)
-
-#### 🟢 Release Images
-
-Use these for production deployments.
-
-- `latest` and [`release`](https://hub.docker.com/r/ipfs/kubo/tags?name=release) always point at [the latest stable release](https://github.com/ipfs/kubo/releases/latest)
-- [`vN.N.N`](https://hub.docker.com/r/ipfs/kubo/tags?name=v) points at a specific [release tag](https://github.com/ipfs/kubo/releases)
+The `ipfs` commands in this document work with a download too. Use the `ipfs` in the `eduba` folder and point it at the data of the node:
 
 ```console
-$ docker pull ipfs/kubo:latest
-$ docker run --rm -it --net=host ipfs/kubo:latest
+$ IPFS_PATH=~/.eduba eduba/ipfs eduba collab ls
 ```
 
-To [customize your node](https://docs.ipfs.tech/install/run-ipfs-inside-docker/#customizing-your-node), pass config via `-e` or mount scripts in `/container-init.d`.
+## Run from source
 
-#### 🟠 Developer Preview Images
-
-For internal testing, not intended for production.
-
-- [`master-latest`](https://hub.docker.com/r/ipfs/kubo/tags?name=master-latest) points at `HEAD` of [`master`](https://github.com/ipfs/kubo/commits/master/)
-- [`master-YYYY-DD-MM-GITSHA`](https://hub.docker.com/r/ipfs/kubo/tags?name=master-2) points at a specific commit
-
-#### 🔴 Internal Staging Images
-
-For testing arbitrary commits and experimental patches (force push to `staging` branch).
-
-- [`staging-latest`](https://hub.docker.com/r/ipfs/kubo/tags?name=staging-latest) points at `HEAD` of [`staging`](https://github.com/ipfs/kubo/commits/staging/)
-- [`staging-YYYY-DD-MM-GITSHA`](https://hub.docker.com/r/ipfs/kubo/tags?name=staging-2) points at a specific commit
-
-### Build from Source
-
-![GitHub go.mod Go version](https://img.shields.io/github/go-mod/go-version/ipfs/kubo?label=Requires%20Go&logo=go&style=flat-square&cacheSeconds=3600)
-
-```bash
-git clone https://github.com/ipfs/kubo.git
-cd kubo
-make build    # creates cmd/ipfs/ipfs
-make install  # installs to $GOPATH/bin/ipfs
+```console
+$ bin/eduba
 ```
 
-See the [Developer Guide](docs/developer-guide.md) for details, Windows instructions, and troubleshooting.
+This builds the node on first use, creates its data in `~/.eduba` (override with `EDUBA_PATH`) and starts it.
+The UI is at http://127.0.0.1:5001/eduba.
 
-### Package Managers
+Eduba uses the same ports as Kubo, so stop a running Kubo or IPFS Desktop first.
 
-Kubo is available in community-maintained packages across many operating systems, Linux distributions, and package managers. See [Repology](https://repology.org/project/kubo/versions) for the full list: [![Packaging status](https://repology.org/badge/tiny-repos/kubo.svg)](https://repology.org/project/kubo/versions)
+An existing Kubo repository works too:
 
-> [!WARNING]
-> These packages are maintained by third-party volunteers. The IPFS Project and Kubo maintainers are not responsible for their contents or supply chain security. For increased security, [build from source](#build-from-source).
+```console
+$ ipfs config profile apply eduba
+```
 
-#### Linux
+From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was added before keeps its CID.
 
-| Distribution | Install | Version |
-|--------------|---------|---------|
-| Ubuntu | [PPA](https://launchpad.net/~twdragon/+archive/ubuntu/ipfs): `sudo apt install ipfs-kubo` | [![PPA: twdragon](https://img.shields.io/badge/PPA-twdragon-E95420?logo=ubuntu)](https://launchpad.net/~twdragon/+archive/ubuntu/ipfs) |
-| Arch | `pacman -S kubo` | [![Arch package](https://repology.org/badge/version-for-repo/arch/kubo.svg)](https://archlinux.org/packages/extra/x86_64/kubo/) |
-| Fedora | [COPR](https://copr.fedorainfracloud.org/coprs/taw/ipfs/): `dnf install kubo` | [![COPR: taw](https://img.shields.io/badge/COPR-taw-51A2DA?logo=fedora)](https://copr.fedorainfracloud.org/coprs/taw/ipfs/) |
-| Nix | `nix-env -i kubo` | [![nixpkgs unstable](https://repology.org/badge/version-for-repo/nix_unstable/kubo.svg)](https://search.nixos.org/packages?query=kubo) |
-| Gentoo | `emerge -a net-p2p/kubo` | [![Gentoo package](https://repology.org/badge/version-for-repo/gentoo/kubo.svg)](https://packages.gentoo.org/packages/net-p2p/kubo) |
-| openSUSE | `zypper install kubo` | [![openSUSE Tumbleweed](https://repology.org/badge/version-for-repo/opensuse_tumbleweed/kubo.svg)](https://software.opensuse.org/package/kubo) |
-| Solus | `sudo eopkg install kubo` | [![Solus package](https://repology.org/badge/version-for-repo/solus/kubo.svg)](https://packages.getsol.us/shannon/k/kubo/) |
-| Guix | `guix install kubo` | [![Guix package](https://repology.org/badge/version-for-repo/gnuguix/kubo.svg)](https://packages.guix.gnu.org/packages/kubo/) |
-| _other_ | [See Repology for the full list](https://repology.org/project/kubo/versions) | |
+## What it adds to Kubo
 
-~~Snap~~ no longer supported ([#8688](https://github.com/ipfs/kubo/issues/8688))
+- On-demand pinning, see [docs/experimental-features.md](docs/experimental-features.md#on-demand-pinning). The [`eduba` profile](docs/config.md#eduba-profile) enables it, sets `Provide.Strategy` to `pinned` and the target to 3 other copies.
+- The same CID for the same file on every node. The profile imports with the `unixfs-v1-2025` settings of [IPIP-0499](https://specs.ipfs.tech/ipips/ipip-0499/), where Kubo defaults to `unixfs-v0-2015`.
+- The UI in `core/corehttp/eduba/`, embedded in the binary and served on the RPC port.
+- `ipfs pin ondemand add --name` and `--from`, a display name and the node a file was taken from, stored with the registration.
+- `ipfs pin ondemand ls --live --num-providers`, a live count that ends once it has found that many providers.
+- `ipfs pin ondemand add --adopt`, which hands the pin of a file that was just added over to the checker.
+- A threshold below which a node keeps every copy, see below: [`OnDemandPinning.UnpinThreshold`](docs/config.md#ondemandpinningunpinthreshold). The profile sets it to 70%.
+- A rule for a node whose storage is full, see below: [`OnDemandPinning.MakeRoom`](docs/config.md#ondemandpinningmakeroom). The profile turns it on.
+- Visible nodes, see [`Eduba.Visible`](docs/config.md#edubavisible). A visible node publishes the list of its files under its IPNS name, with the alias from [`Eduba.Alias`](docs/config.md#edubaalias). `ipfs eduba nodes` finds visible nodes and `ipfs eduba show <peer ID>` reads what one publishes. The profile makes a node visible.
+- A list of other nodes that stay in view until they are forgotten: `ipfs eduba peer`.
+- Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`. A file that a collaborator stops listing waits before it goes: `ipfs eduba unlisted` and [`Eduba.DropDelay`](docs/config.md#edubadropdelay).
+- Trust in selected collaborators, see below: `ipfs eduba trust`. It extends a collaboration to the files that node took from others.
+- An invite code, see below: `ipfs eduba invite`. It starts a collaboration in both directions with everyone who has it.
+- The launcher `bin/eduba`, with `bin/eduba.cmd` for a download on Windows.
+- Downloads for macOS, Linux and Windows, see above. `bin/eduba-dist` packs them. The workflow `.github/workflows/eduba-build.yml`, started by hand in the Actions tab, builds them, starts each one on its own platform and publishes them as a release.
 
-#### macOS
+## How the UI maps to the node
 
-| Manager | Install | Version |
-|---------|---------|---------|
-| Homebrew | `brew install ipfs` | [![Homebrew](https://repology.org/badge/version-for-repo/homebrew/kubo.svg)](https://formulae.brew.sh/formula/ipfs) |
-| MacPorts | `sudo port install ipfs` | [![MacPorts](https://repology.org/badge/version-for-repo/macports/kubo.svg)](https://ports.macports.org/port/ipfs/) |
-| Nix | `nix-env -i kubo` | [![nixpkgs unstable](https://repology.org/badge/version-for-repo/nix_unstable/kubo.svg)](https://search.nixos.org/packages?query=kubo) |
-| _other_ | [See Repology for the full list](https://repology.org/project/kubo/versions) | |
+"This node" lists the files and folders that are registered on this node.
+The name of this node follows the heading. A click on it copies the peer ID of this node, and the pencil next to it sets `Eduba.Alias`.
+The envelope creates the invite code of this node with the first click, `ipfs eduba invite new`, and copies it with every later one. The cross next to it withdraws the code, `ipfs eduba invite rm`.
+A folder is added with its structure and counts as one entry.
+A browser leaves out empty folders and follows symbolic links, so a folder that has either gets another CID in the UI than with `ipfs add -r`.
+Files added in the UI are added with a pin, which `ipfs pin ondemand add --adopt` hands over to the checker. This node keeps them until it has to make room for files that matter more.
 
-#### Windows
+A list shows its first 10 entries, and "Show more" at its end adds as many again. Next to it, "per page" changes that to 20, 50 or 100, which the browser remembers. That holds for the files of this node, for what is in a folder and for the files of another node.
+With more than 10 files a field above the list finds the files of this node: by a part of their name, by six or more characters of their CID, or by a link to them.
+The page asks the node about copies and folders only for the entries it shows, so "Check now" counts the copies of those.
 
-| Manager | Install | Version |
-|---------|---------|---------|
-| Scoop | `scoop install kubo` | [![Scoop](https://repology.org/badge/version-for-repo/scoop/kubo.svg)](https://scoop.sh/#/apps?q=kubo) |
-| _other_ | [See Repology for the full list](https://repology.org/project/kubo/versions) | |
+"Copy link" gives a link through the public gateway in [`Eduba.ShareGateway`](docs/config.md#edubasharegateway), which opens in any browser. Without a gateway it is an `ipfs://` link.
+A link carries no file name, so the UI asks for one when a file is added by its link.
 
-~~Chocolatey~~ no longer supported ([#9341](https://github.com/ipfs/kubo/issues/9341))
+Next to the name of a file is the name of the node it came from, which for a file that was added here is this node. A click on it copies the peer ID of that node.
+The first icon is this device, the others are copies on other nodes. As many are drawn as `OnDemandPinning.ReplicationTargetMin` asks for, and a plus stands for more.
+The node stops counting once a file has enough copies. While the UI is open it asks the node if such a file has one more, each file at most once an hour, with `ipfs pin ondemand ls --live --num-providers`.
+An outlined icon is a copy that is still needed: fewer than `OnDemandPinning.ReplicationTargetMin` other nodes provide the file.
+A dim outline is a copy the node does not know about: it has not asked the network yet, or got no answer.
 
-## Documentation
+"Other nodes" lists the visible nodes that were found, and the nodes that were added by their peer ID, `ipfs eduba peer add`.
+The same field takes the invite code of another node, `ipfs eduba invite accept`.
+An added node stays listed, also while it cannot be reached, until its cross forgets it.
+A file of another node that is added from there is registered like any other, with `--from` set to that node.
+The two rings on a node start a collaboration, `ipfs eduba collab add`. Its cross then ends the collaboration first.
+On a collaborator three rings take their place. They trust that node further, `ipfs eduba trust add`, and turn gold: this node then also replicates what that node took from others. Such a file names both nodes, as in "third via host", and a click copies the peer ID of the first.
+The two pages on one of its files add that file alone. Files taken from another node are shown in gold.
+Removing a file that a collaborator lists blocks it, `ipfs eduba block add`.
 
-| Topic | Description |
-|-------|-------------|
-| [Configuration](docs/config.md) | All config options reference |
-| [Environment variables](docs/environment-variables.md) | Runtime settings via env vars |
-| [Experimental features](docs/experimental-features.md) | Opt-in features in development |
-| [HTTP Gateway](docs/gateway.md) | Path, subdomain, and trustless gateway setup |
-| [HTTP RPC clients](docs/http-rpc-clients.md) | Client libraries for Go, JS |
-| [Delegated routing](docs/delegated-routing.md) | Multi-router and HTTP routing |
-| [Metrics & monitoring](docs/metrics.md) | Prometheus metrics |
-| [FUSE mounts](docs/fuse.md) | Mount `/ipfs`, `/ipns`, `/mfs` as local filesystems |
-| [Content blocking](docs/content-blocking.md) | Denylist for public nodes |
-| [Customizing](docs/customizing.md) | Unsure if use Plugins, Boxo, or fork? |
-| [Debug guide](docs/debug-guide.md) | CPU profiles, memory analysis, tracing |
-| [Changelogs](docs/changelogs/) | Release notes for each version |
-| [All documentation](https://github.com/ipfs/kubo/tree/master/docs) | Full list of docs |
+## How long a copy stays
 
-## Development
+A node keeps its copy of a file while fewer than 3 other nodes hold it. What it does once more nodes hold it depends on how full it is.
+Its storage limit is 90% of `Datastore.StorageMax`, which is 9 GB unless it was changed.
 
-See the [Developer Guide](docs/developer-guide.md) for build instructions, testing, and contribution workflow. AI coding agents should follow [AGENTS.md](AGENTS.md).
+- Below 70% of the limit the node keeps every copy. A spare copy costs nothing while there is room, and a copy that was never given up cannot be missed when other nodes leave.
+- From 70% on, room is tight. The node releases its copy of a file that another node added and that more than 3 others hold: after 72 hours in which that stayed so, and one node after the other. The UI shows such a copy as "released soon". The node frees the space, and stops releasing once it is below 70% again.
+- A file that was added here stays until the node is full. Then the rules of the next section apply.
 
-## Getting Help
+The 70% are [`OnDemandPinning.UnpinThreshold`](docs/config.md#ondemandpinningunpinthreshold). To release spare copies however much room there is, the copies of your own files included:
 
-- [IPFS Forum](https://discuss.ipfs.tech) - community support, questions, and discussion
-- [Community](https://docs.ipfs.tech/community/) - chat, events, and working groups
-- [GitHub Issues](https://github.com/ipfs/kubo/issues) - bug reports for Kubo specifically
-- [IPFS Docs Issues](https://github.com/ipfs/ipfs-docs/issues) - documentation issues
+```console
+$ ipfs config --json OnDemandPinning.UnpinThreshold 0
+```
 
-## Security Issues
+## When the storage is full
 
-See [`SECURITY.md`](SECURITY.md).
+A node stores up to 90% of `Datastore.StorageMax`, which is 9 GB unless it was changed.
+At that limit it does not stop collaborating and it drops nothing at random. It holds on to what matters most:
 
-## Contributing
+- A copy that the node is about to release anyway goes first: more other nodes hold the file than the target asks for.
+- Then the files that were taken from other nodes go, and only after all of them the files that were added here.
+- Within both, a file with more other copies goes before one with fewer. The last copy of a file is held the longest.
+- A file gives way only to one that ranks above it, and only if that makes enough room. So a file of this node with no other copy is never given up, and a new file that does not rank higher waits with "no space left here".
+- A file that was given up stays in the list. The node takes it again once it is needed and fits.
 
-[![](https://cdn.rawgit.com/jbenet/contribute-ipfs-gif/master/img/contribute.gif)](https://github.com/ipfs/community/blob/master/CONTRIBUTING.md)
+A file that is added here is kept first, since it is on the disk already, and room is made for it afterwards. Uploads are not refused, so a node that holds only its own files can grow past the limit.
 
-We welcome contributions. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Developer Guide](docs/developer-guide.md).
+The node frees the space itself: it runs the garbage collection of Kubo, at most every 20 minutes and after each time it gave something up. That removes every block without a pin, also what was fetched through the gateway.
 
-This repository follows the IPFS [Code of Conduct](https://github.com/ipfs/community/blob/master/code-of-conduct.md).
+Two things to know:
 
-## Maintainer Info
+- The network lists a node as a holder for up to 48 hours after it dropped a file or went offline. A file can look better replicated than it is, and making room does not wait as releasing a surplus copy does.
+- Of the holders of a file, the one closest to it treats its copy as the last one. So when several full nodes make room at the same time, one of them keeps the file.
 
-> [!IMPORTANT]
-> There is no dedicated maintainer at the moment.
->
-> After Protocol Labs nucleation, the [Shipyard](https://ipshipyard.com/) team maintained this project in 2024, 2025 and 2026. Shipyard's IPFS maintenance work [ended on September 30, 2026](https://ipshipyard.com/blog/2026-the-end-of-ipfs-at-shipyard/).
->
-> Bring support and transition questions to the [community forum](https://discuss.ipfs.tech/).
+To keep everything until there is room by itself, at the price of new files waiting:
+
+```console
+$ ipfs config --json OnDemandPinning.MakeRoom false
+```
+
+## Visible nodes
+
+An Eduba node is visible unless it is told otherwise.
+It publishes which files it replicates, and whoever has a CID can fetch the file from the nodes that hold it.
+Only add files to a visible node that everyone may read.
+Switching it off is one command and needs no restart:
+
+```console
+$ ipfs config --json Eduba.Visible false
+```
+
+The node then replaces its list with an empty one, and the UI shows "invisible" at the top. What others read before stays with them, and its collaborators keep its files for 72 hours more.
+
+A repository that was set up for Eduba before nodes became visible stays invisible until the profile is applied again or the option is set to `true`.
+
+## Collaborating
+
+Collaborating with a node is a matter of trust, so decide it with care.
+This node registers every file the other node adds, now and later, without asking again: it fetches, stores and announces a file before anyone here has seen it.
+Nothing is replicated this way until a collaboration is started, and there is none by default.
+
+```console
+$ ipfs eduba collab add <peer ID>
+$ ipfs eduba collab ls
+```
+
+- The list of a collaborator is read every 5 minutes.
+- A file it no longer lists is let go here too, but not at once. A list can get shorter by mistake, and a node that leaves may empty its list on the way out. The file stays for 72 hours, [`Eduba.DropDelay`](docs/config.md#edubadropdelay), and goes when the list still lacks it after that. Listed again, it stays. `ipfs eduba unlisted` shows what is waiting, and the UI marks such a file as "released soon".
+- Files that the collaborator took from third nodes are left out. Trusting a node does not extend to the nodes it trusts, unless you say so for that node, see [below](#trusting-a-collaborator).
+- A file that is registered here already stays as it is, under the name it has here. It does not count as taken from the collaborator, so it stays when the collaborator drops it and when the collaboration ends.
+- A node that cannot be reached keeps its place, and its files stay registered. That is the case collaboration is there for.
+
+A single file is kept out with `ipfs eduba block add <CID>`, which also removes it here. `ipfs eduba block rm` lets it in again.
+
+Ending a collaboration keeps the files that were taken from the node, or removes them:
+
+```console
+$ ipfs eduba collab rm <peer ID>
+$ ipfs eduba collab rm --prune <peer ID>
+```
+
+Removing a file unpins it and stops this node from announcing it. The data leaves the disk with the next garbage collection: `ipfs repo gc`, or the one a full node runs to make room. What this node announced before stays in the DHT for up to 48 hours, and the list it published was readable by anyone in the meantime.
+
+## Trusting a collaborator
+
+A collaboration takes what the other node added itself. For a collaborator whose choices you trust, you can go one step further and also take what it took from other nodes: from the nodes it collaborates with, and the files it picked by hand.
+
+```console
+$ ipfs eduba trust add <peer ID>
+$ ipfs eduba trust ls
+```
+
+- No collaborator is trusted by default, and neither is a node that came with the invite code. It is decided node by node.
+- Whom a trusted node takes files from is its choice. Your node fetches, stores and announces those files without anyone here having chosen where they come from.
+- It goes one step and ends there. What a trusted node was passed on by the nodes it trusts in turn is left out. So trust does not run along a chain of nodes, and no file is kept alive by two nodes that each hold it for the other.
+- What the trusted node took from your node is left out too. A file you removed does not come back this way.
+- A file that was passed on names both nodes: the collaborator it came through, and as its origin the node that one had it from. `ipfs pin ondemand ls` shows them as `from=` and `origin=`, and your node publishes both.
+- The step is yours alone. For it to hold both ways, the other node takes it too.
+
+Taking it back removes the files that were passed on and keeps the collaboration:
+
+```console
+$ ipfs eduba trust rm <peer ID>
+```
+
+Ending the collaboration ends the trust as well.
+
+## Invite code
+
+A collaboration goes one way. A node that collaborates with yours replicates your files, and yours does nothing for it until you start a collaboration with it yourself.
+An invite code starts both at once, for everyone you pass it to:
+
+```console
+$ ipfs eduba invite new
+eduba1...
+```
+
+And on the other node:
+
+```console
+$ ipfs eduba invite accept eduba1...
+```
+
+- The node that accepts the code collaborates with yours at once.
+- Your node finds it within about 5 minutes and collaborates in return, without asking you. `ipfs eduba invite welcome` looks at once.
+- A node is taken in once. After you ended its collaboration, the code does not bring it back.
+- The other node keeps the code with its collaboration, and gives it back when it ends the collaboration.
+
+A node has no code until it is given one. Without a code nobody is added this way.
+
+One code is for all the people you pass it to, and nothing ties it to them. Whoever gets hold of it can make your node replicate what they publish, as every collaborator can. So pass it on as carefully as you would start a collaboration, and replace or withdraw it once it went further than it should:
+
+```console
+$ ipfs eduba invite new
+$ ipfs eduba invite rm
+```
+
+Either way the old code brings in no more nodes, and a node that tries to accept it starts nothing. The collaborations it started stay until you end them, each with `ipfs eduba collab rm`.
+What limits the harm of a code that got around is the rule for a full storage: files of other nodes never push out your own.
+
+The code is not sent to your node. This is what travels, over IPNS and the DHT alone:
+
+- The code holds the peer ID of your node and a secret. The secret is never published.
+- Your node adds a seal to the list it publishes, derived from the secret. A node that is about to accept the code sees from it that the code is still good. A new code is published within seconds, and the other node looks for the seal for half a minute. Without it, it cannot tell a withdrawn code from a list that is not the latest, so it asks to try again later.
+- A node that accepted the code adds a proof to its list, derived from the secret and both peer IDs. It takes the code to compute it, and it is of no use in the list of a third node.
+- The nodes that accepted the code pin a small file, derived from the secret, and your node finds them among its providers. Any peer can provide that file, so your node takes in only a node whose list has the proof.
+
+Both nodes have to be [visible](#visible-nodes). An invisible node publishes neither a seal nor a proof.
+
+## Eduba and Kubo
+
+Eduba is a project of its own and stays a fork of Kubo, whose changes it takes in from time to time.
+What Kubo does works here too. For the node itself, its commands and its configuration see the [README of Kubo](https://github.com/ipfs/kubo#readme) and [docs/](docs/).
+
+The workflows of Kubo and its Dependabot setup are left out here. A merge of Kubo reports those that changed there as deleted here: remove them again with `git rm`. This README takes the place of Kubo's, so keep it when a merge reports a conflict in it.
 
 ## License
 
-Dual-licensed under Apache 2.0 and MIT:
+Dual-licensed under Apache 2.0 and MIT, as Kubo is:
 
 - [LICENSE-APACHE](LICENSE-APACHE)
 - [LICENSE-MIT](LICENSE-MIT)
