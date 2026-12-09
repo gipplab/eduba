@@ -25,7 +25,8 @@ const dsPrefix = "/ondemand-pins/"
 type Record struct {
 	Cid               cid.Cid   `json:"Cid"`
 	Name              string    `json:"Name,omitempty"`
-	From              peer.ID   `json:"From,omitempty"` // the node the CID was taken from
+	From              peer.ID   `json:"From,omitempty"`   // the node the CID was taken from
+	Origin            peer.ID   `json:"Origin,omitempty"` // the node From had it from, if From passed it on
 	LastAboveTarget   time.Time `json:"LastAboveTarget"`
 	UnpinAt           time.Time `json:"UnpinAt"` // grace deadline (includes distance delay and jitter)
 	FailureCount      int       `json:"FailureCount,omitempty"`
@@ -58,6 +59,12 @@ func (s *Store) Add(ctx context.Context, c cid.Cid) error {
 // AddFrom is like Add and stores a display name and the node the CID was
 // taken from with the record. Both may be empty.
 func (s *Store) AddFrom(ctx context.Context, c cid.Cid, name string, from peer.ID) error {
+	return s.AddPassedOn(ctx, c, name, from, "")
+}
+
+// AddPassedOn is like AddFrom for a CID that from had taken from origin.
+// Without an origin the CID is one that from added itself.
+func (s *Store) AddPassedOn(ctx context.Context, c cid.Cid, name string, from, origin peer.ID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -73,6 +80,7 @@ func (s *Store) AddFrom(ctx context.Context, c cid.Cid, name string, from peer.I
 		Cid:       c,
 		Name:      name,
 		From:      from,
+		Origin:    origin,
 		CreatedAt: s.now(),
 	}
 

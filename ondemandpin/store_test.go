@@ -56,6 +56,22 @@ func TestStoreAddFrom(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "notes.txt", rec.Name)
 	assert.Equal(t, from, rec.From)
+	assert.Empty(t, rec.Origin)
+}
+
+// AddPassedOn also keeps the node that the CID came from one step before.
+func TestStoreAddPassedOn(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	c := testCID(t, "passed on")
+	from, origin := test.RandPeerIDFatal(t), test.RandPeerIDFatal(t)
+
+	require.NoError(t, s.AddPassedOn(ctx, c, "notes.txt", from, origin))
+
+	rec, err := s.Get(ctx, c)
+	require.NoError(t, err)
+	assert.Equal(t, from, rec.From)
+	assert.Equal(t, origin, rec.Origin)
 }
 
 // Get on a CID that was never registered returns ErrNotRegistered.

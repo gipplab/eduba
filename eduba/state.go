@@ -6,7 +6,8 @@
 // state by its peer ID.
 //
 // A node collaborates with the nodes it chose, and with the ones that hold
-// the invite it handed out.
+// the invite it handed out. It takes what a collaborator added itself, and
+// from a collaborator it trusts also what that one took from others.
 package eduba
 
 import (
@@ -60,9 +61,18 @@ type State struct {
 
 // File is a CID that the node has registered for on-demand pinning.
 type File struct {
-	Cid  cid.Cid
-	Name string  `json:",omitempty"`
-	From peer.ID `json:",omitempty"` // empty for a file the node added itself
+	Cid    cid.Cid
+	Name   string  `json:",omitempty"`
+	From   peer.ID `json:",omitempty"` // empty for a file the node added itself
+	Origin peer.ID `json:",omitempty"` // the node From had the file from, if From passed it on
+}
+
+// passedOn reports whether a node that trusts the publisher of the file
+// takes it, although the publisher did not add it: the publisher took it
+// from a node that is not self. Trust reaches one node further and ends
+// there, so a file that was passed on to the publisher is left out.
+func (f File) passedOn(self peer.ID) bool {
+	return f.From != "" && f.From != self && f.Origin == ""
 }
 
 // NewState lists the records in a fixed order, so that the same registrations
@@ -70,7 +80,7 @@ type File struct {
 func NewState(alias string, records []ondemandpin.Record) State {
 	listed := make([]File, 0, len(records))
 	for _, rec := range records {
-		listed = append(listed, File{Cid: rec.Cid, Name: rec.Name, From: rec.From})
+		listed = append(listed, File{Cid: rec.Cid, Name: rec.Name, From: rec.From, Origin: rec.Origin})
 	}
 	slices.SortFunc(listed, func(a, b File) int {
 		return strings.Compare(a.Cid.KeyString(), b.Cid.KeyString())

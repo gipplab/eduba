@@ -256,6 +256,7 @@ type OnDemandLsOutput struct {
 	Cid               string `json:"Cid"`
 	Name              string `json:"Name,omitempty"`
 	From              string `json:"From,omitempty"`
+	Origin            string `json:"Origin,omitempty"`
 	HasOnDemandPin    bool   `json:"HasOnDemandPin"`
 	Providers         *int   `json:"Providers,omitempty"` // live lookup only
 	ProvidersUnknown  bool   `json:"ProvidersUnknown,omitempty"`
@@ -387,6 +388,7 @@ is quicker for content that has many providers.
 				Cid:            rec.Cid.String(),
 				Name:           rec.Name,
 				From:           rec.From.String(),
+				Origin:         rec.Origin.String(),
 				HasOnDemandPin: held.Has(rec.Cid),
 				LastResult:     rec.LastResult,
 				FailureCount:   rec.FailureCount,
@@ -435,6 +437,9 @@ is quicker for content that has many providers.
 			}
 			if out.From != "" {
 				fmt.Fprintf(w, "  from=%s", out.From)
+			}
+			if out.Origin != "" {
+				fmt.Fprintf(w, "  origin=%s", out.Origin)
 			}
 			if out.Providers != nil {
 				fmt.Fprintf(w, "  providers=%d", *out.Providers)

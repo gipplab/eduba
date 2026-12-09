@@ -28,6 +28,7 @@ const (
 var (
 	peersKey         = datastore.NewKey("/eduba/peers")
 	collaboratorsKey = datastore.NewKey("/eduba/collaborators")
+	trustedKey       = datastore.NewKey("/eduba/trusted")
 	blockedKey       = datastore.NewKey("/eduba/blocked")
 )
 
@@ -171,15 +172,25 @@ func (c *Collaborators) mirror(ctx context.Context, id peer.ID, state State) err
 	if err != nil {
 		return err
 	}
+	trusted, err := c.ds.Has(ctx, trustedKey.ChildString(id.String()))
+	if err != nil {
+		return err
+	}
+	self, err := selfID(ctx, c.api)
+	if err != nil {
+		return err
+	}
 
 	listed := make(map[cid.Cid]struct{}, len(state.Files))
 	for _, file := range state.Files {
 		listed[file.Cid] = struct{}{}
-		// Trust is not passed on: what id took from others is left out.
-		if file.From != "" || slices.Contains(blocked, file.Cid) {
+		// What id took from others is left out, unless id is trusted.
+		taken := file.From == "" || trusted && file.passedOn(self)
+		if !taken || slices.Contains(blocked, file.Cid) {
 			continue
 		}
-		err := c.store.AddFrom(ctx, file.Cid, file.Name, id)
+		// the node id took the file from, if any, is its origin here
+		err := c.store.AddPassedOn(ctx, file.Cid, file.Name, id, file.From)
 		// A file that is registered already stays as it is: what this node
 		// added itself does not depend on the list of another node.
 		if errors.Is(err, ondemandpin.ErrAlreadyRegistered) {
@@ -200,9 +211,45 @@ func (c *Collaborators) mirror(ctx context.Context, id peer.ID, state State) err
 	})
 }
 
-// Remove ends the collaboration with id, and gives back the invite that this
-// node accepted from id. With prune it also removes every file that was
-// taken from id.
+// Trust extends the collaboration with id to the files that id took from
+// other nodes, and replicates them. For a node that is trusted already it
+// brings the registrations up to date.
+func (c *Collaborators) Trust(ctx context.Context, id peer.ID) error {
+	collaborating, err := c.ds.Has(ctx, collaboratorsKey.ChildString(id.String()))
+	if err != nil {
+		return err
+	}
+	if !collaborating {
+		return fmt.Errorf("%s: %w", id, ErrNotCollaborating)
+	}
+	// as with Add, a node that cannot be read stays as it is
+	state, err := c.read(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := c.ds.Put(ctx, trustedKey.ChildString(id.String()), nil); err != nil {
+		return err
+	}
+	return c.mirror(ctx, id, state)
+}
+
+// Untrust takes the collaboration with id back to what id added itself, and
+// removes the files that id passed on.
+func (c *Collaborators) Untrust(ctx context.Context, id peer.ID) error {
+	if err := c.ds.Delete(ctx, trustedKey.ChildString(id.String())); err != nil {
+		return err
+	}
+	return c.dropFrom(ctx, id, func(rec ondemandpin.Record) bool { return rec.Origin != "" })
+}
+
+// Trusted returns the collaborators that are trusted.
+func (c *Collaborators) Trusted(ctx context.Context) ([]peer.ID, error) {
+	return c.ids(ctx, trustedKey)
+}
+
+// Remove ends the collaboration with id and the trust in it, and gives back
+// the invite that this node accepted from id. With prune it also removes
+// every file that was taken from id.
 func (c *Collaborators) Remove(ctx context.Context, id peer.ID, prune bool) error {
 	key := collaboratorsKey.ChildString(id.String())
 	secret, err := c.ds.Get(ctx, key)
@@ -213,6 +260,9 @@ func (c *Collaborators) Remove(ctx context.Context, id peer.ID, prune bool) erro
 		return err
 	}
 	if err := c.ds.Delete(ctx, key); err != nil {
+		return err
+	}
+	if err := c.ds.Delete(ctx, trustedKey.ChildString(id.String())); err != nil {
 		return err
 	}
 	if len(secret) > 0 {

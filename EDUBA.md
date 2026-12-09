@@ -37,6 +37,7 @@ From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was
 - Visible nodes, see [`Eduba.Visible`](docs/config.md#edubavisible). A visible node publishes the list of its files under its IPNS name, with the alias from [`Eduba.Alias`](docs/config.md#edubaalias). `ipfs eduba nodes` finds visible nodes and `ipfs eduba show <peer ID>` reads what one publishes. The profile makes a node visible.
 - A list of other nodes that stay in view until they are forgotten: `ipfs eduba peer`.
 - Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`.
+- Trust in selected collaborators, see below: `ipfs eduba trust`. It extends a collaboration to the files that node took from others.
 - An invite code, see below: `ipfs eduba invite`. It starts a collaboration in both directions with everyone who has it.
 - The launcher `bin/eduba`.
 
@@ -123,7 +124,7 @@ $ ipfs eduba collab ls
 ```
 
 - The list of a collaborator is read every 5 minutes. A file it no longer lists is let go here too.
-- Files that the collaborator took from third nodes are left out. Trusting a node does not extend to the nodes it trusts.
+- Files that the collaborator took from third nodes are left out. Trusting a node does not extend to the nodes it trusts, unless you say so for that node, see [below](#trusting-a-collaborator).
 - A file that is registered here already stays as it is, under the name it has here. It does not count as taken from the collaborator, so it stays when the collaborator drops it and when the collaboration ends.
 - A node that cannot be reached keeps its place, and its files stay registered. That is the case collaboration is there for.
 
@@ -137,6 +138,30 @@ $ ipfs eduba collab rm --prune <peer ID>
 ```
 
 Removing a file unpins it and stops this node from announcing it. The data leaves the disk with the next garbage collection: `ipfs repo gc`, or the one a full node runs to make room. What this node announced before stays in the DHT for up to 48 hours, and the list it published was readable by anyone in the meantime.
+
+## Trusting a collaborator
+
+A collaboration takes what the other node added itself. For a collaborator whose choices you trust, you can go one step further and also take what it took from other nodes: from the nodes it collaborates with, and the files it picked by hand.
+
+```console
+$ ipfs eduba trust add <peer ID>
+$ ipfs eduba trust ls
+```
+
+- No collaborator is trusted by default, and neither is a node that came with the invite code. It is decided node by node.
+- Whom a trusted node takes files from is its choice. Your node fetches, stores and announces those files without anyone here having chosen where they come from.
+- It goes one step and ends there. What a trusted node was passed on by the nodes it trusts in turn is left out. So trust does not run along a chain of nodes, and no file is kept alive by two nodes that each hold it for the other.
+- What the trusted node took from your node is left out too. A file you removed does not come back this way.
+- A file that was passed on names both nodes: the collaborator it came through, and as its origin the node that one had it from. `ipfs pin ondemand ls` shows them as `from=` and `origin=`, and your node publishes both.
+- The step is yours alone. For it to hold both ways, the other node takes it too.
+
+Taking it back removes the files that were passed on and keeps the collaboration:
+
+```console
+$ ipfs eduba trust rm <peer ID>
+```
+
+Ending the collaboration ends the trust as well.
 
 ## Invite code
 

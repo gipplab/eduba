@@ -272,6 +272,95 @@ func TestEdubaCollaboration(t *testing.T) {
 	})
 }
 
+func TestEdubaTrust(t *testing.T) {
+	t.Parallel()
+
+	// The origin adds a file. The middle node takes it by collaborating and
+	// adds one itself. The last node collaborates with the middle one, and
+	// the fourth looks at the last one later.
+	nodes := harness.NewT(t).NewNodes(4).Init("--profile=test,eduba")
+	origin, middle, last, fourth := nodes[0], nodes[1], nodes[2], nodes[3]
+	passed := edubaRegister(origin, "of the origin", "origin.txt")
+	own := edubaRegister(middle, "of the middle node", "middle.txt")
+	nodes.StartDaemons().Connect()
+	defer nodes.StopDaemons()
+	originID, middleID, lastID := origin.PeerID().String(), middle.PeerID().String(), last.PeerID().String()
+
+	registered := func(node *harness.Node) string {
+		return node.RunIPFS("pin", "ondemand", "ls").Stdout.String()
+	}
+	// a node can be added once it has published its state
+	collaborate := func(node *harness.Node, id string) {
+		t.Helper()
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			added := node.RunIPFS("eduba", "collab", "add", id)
+			assert.Equal(ct, 0, added.ExitCode(), added.Stderr.String())
+		}, 2*time.Minute, time.Second)
+	}
+	// waits for what a node publishes. "eduba show" may answer from the name
+	// cache, this reads the state as it is now.
+	publishes := func(reader *harness.Node, id, entry string) {
+		t.Helper()
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			state := reader.RunIPFS("name", "resolve", "--nocache", "/ipns/"+id).Stdout.Trimmed()
+			assert.Contains(ct, reader.RunIPFS("cat", state).Stdout.String(), entry)
+		}, time.Minute, time.Second)
+	}
+
+	collaborate(middle, originID)
+	publishes(last, middleID, `"Name":"origin.txt","From":"`+originID+`"`)
+	collaborate(last, middleID)
+	assert.Contains(t, registered(last), own)
+	assert.NotContains(t, registered(last), passed)
+	assert.Empty(t, last.IPFS("eduba", "trust", "ls").Stdout.Trimmed())
+
+	t.Run("only a collaborator can be trusted", func(t *testing.T) {
+		res := last.RunIPFS("eduba", "trust", "add", originID)
+		assert.NotEqual(t, 0, res.ExitCode())
+		assert.Contains(t, res.Stderr.String(), "not collaborating")
+	})
+
+	t.Run("a trusted collaborator passes on what it took from others", func(t *testing.T) {
+		last.IPFS("eduba", "trust", "add", middleID)
+		assert.Equal(t, middleID, last.IPFS("eduba", "trust", "ls").Stdout.Trimmed())
+		assert.Contains(t, registered(last), "name=\"origin.txt\"  from="+middleID+"  origin="+originID)
+	})
+
+	t.Run("what was passed on is not passed on again", func(t *testing.T) {
+		// the last node has the file of the middle node first hand and the
+		// file of the origin second hand, and publishes that
+		publishes(fourth, lastID, `"From":"`+middleID+`","Origin":"`+originID+`"`)
+		collaborate(fourth, lastID)
+		fourth.IPFS("eduba", "trust", "add", lastID)
+		assert.Contains(t, registered(fourth), "name=\"middle.txt\"  from="+lastID+"  origin="+middleID)
+		assert.NotContains(t, registered(fourth), passed)
+	})
+
+	t.Run("taking the trust back removes what was passed on", func(t *testing.T) {
+		last.IPFS("eduba", "trust", "rm", middleID)
+		assert.Empty(t, last.IPFS("eduba", "trust", "ls").Stdout.Trimmed())
+		assert.NotContains(t, registered(last), passed)
+		assert.Contains(t, registered(last), own)
+		assert.Equal(t, middleID, last.IPFS("eduba", "collab", "ls").Stdout.Trimmed())
+	})
+
+	t.Run("the trust ends with the collaboration", func(t *testing.T) {
+		last.IPFS("eduba", "trust", "add", middleID)
+		last.IPFS("eduba", "collab", "rm", middleID)
+		assert.Empty(t, last.IPFS("eduba", "trust", "ls").Stdout.Trimmed())
+		assert.Contains(t, registered(last), passed)
+	})
+
+	t.Run("a node does not take back what was taken from it", func(t *testing.T) {
+		// the last node still lists the file that the middle node removes
+		middle.IPFS("pin", "ondemand", "rm", own)
+		collaborate(middle, lastID)
+		middle.IPFS("eduba", "trust", "add", lastID)
+		assert.NotContains(t, registered(middle), own)
+		assert.NotContains(t, registered(middle), "from="+lastID)
+	})
+}
+
 func TestEdubaInvite(t *testing.T) {
 	t.Parallel()
 

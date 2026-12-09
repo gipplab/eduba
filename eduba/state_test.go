@@ -56,6 +56,32 @@ func TestAliasLength(t *testing.T) {
 	assert.Equal(t, strings.Repeat("é", maxAliasLength), read.Name)
 }
 
+// A trusted node passes on what it took from the node that added it, and
+// nothing that was passed on to it or that came from the node that asks.
+func TestPassedOn(t *testing.T) {
+	self, other, third := test.RandPeerIDFatal(t), test.RandPeerIDFatal(t), test.RandPeerIDFatal(t)
+
+	assert.True(t, File{From: other}.passedOn(self))
+	assert.False(t, File{}.passedOn(self), "added by the node itself, which every collaboration takes")
+	assert.False(t, File{From: other, Origin: third}.passedOn(self), "passed on once already")
+	assert.False(t, File{From: self}.passedOn(self), "taken from the node that asks")
+}
+
+// A state says where a file came from, also one step further back.
+func TestNewStateOrigin(t *testing.T) {
+	from, origin := test.RandPeerIDFatal(t), test.RandPeerIDFatal(t)
+	record := ondemandpin.Record{Cid: merkledag.NewRawNode([]byte("passed on")).Cid(), From: from, Origin: origin}
+
+	state := NewState("", []ondemandpin.Record{record})
+	assert.Equal(t, []File{{Cid: record.Cid, From: from, Origin: origin}}, state.Files)
+
+	data, err := json.Marshal(state)
+	require.NoError(t, err)
+	read, err := decode(strings.NewReader(string(data)))
+	require.NoError(t, err)
+	assert.Equal(t, state, read)
+}
+
 func TestDecodeRejects(t *testing.T) {
 	t.Run("an unknown version", func(t *testing.T) {
 		_, err := decode(strings.NewReader(`{"Version":2,"Files":[]}`))

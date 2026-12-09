@@ -40,6 +40,7 @@ invite code starts a collaboration in both directions.
 		"show":   edubaShowCmd,
 		"peer":   edubaPeerCmd,
 		"collab": edubaCollabCmd,
+		"trust":  edubaTrustCmd,
 		"invite": edubaInviteCmd,
 		"block":  edubaBlockCmd,
 	},
@@ -117,9 +118,10 @@ Any peer can provide that file, so a peer counts as an Eduba node only once
 }
 
 type EdubaFileOutput struct {
-	Cid  string
-	Name string `json:",omitempty"`
-	From string `json:",omitempty"`
+	Cid    string
+	Name   string `json:",omitempty"`
+	From   string `json:",omitempty"`
+	Origin string `json:",omitempty"`
 }
 
 type EdubaShowOutput struct {
@@ -134,7 +136,7 @@ var edubaShowCmd = &cmds.Command{
 		ShortDescription: `
 Resolves the IPNS name of the peer and shows the alias and the on-demand pins
 it publishes there. A file that the peer took from another node names that
-node.
+node, and the node that one had it from if it passed the file on.
 `,
 	},
 	Arguments: []cmds.Argument{
@@ -157,7 +159,12 @@ node.
 		}
 		out := EdubaShowOutput{Name: state.Name, Files: make([]EdubaFileOutput, 0, len(state.Files))}
 		for _, file := range state.Files {
-			out.Files = append(out.Files, EdubaFileOutput{Cid: file.Cid.String(), Name: file.Name, From: file.From.String()})
+			out.Files = append(out.Files, EdubaFileOutput{
+				Cid:    file.Cid.String(),
+				Name:   file.Name,
+				From:   file.From.String(),
+				Origin: file.Origin.String(),
+			})
 		}
 		return res.Emit(&out)
 	},
@@ -173,6 +180,9 @@ node.
 				}
 				if file.From != "" {
 					fmt.Fprintf(w, "  from=%s", file.From)
+				}
+				if file.Origin != "" {
+					fmt.Fprintf(w, "  origin=%s", file.Origin)
 				}
 				fmt.Fprintln(w)
 			}
@@ -312,7 +322,8 @@ var edubaCollabCmd = &cmds.Command{
 Collaborating is a matter of trust. This node registers every file the other
 node adds, now and later, without asking again, and it lets go of a file once
 the other node no longer lists it. Files the other node took from third
-nodes are left out.
+nodes are left out, unless 'ipfs eduba trust add' extends the collaboration
+to them.
 
 'ipfs eduba block add' keeps a single file out.
 `,
@@ -396,6 +407,77 @@ var edubaCollabLsCmd = &cmds.Command{
 	},
 	Type:     EdubaNodeOutput{},
 	Run:      edubaPeerList((*eduba.Collaborators).List),
+	Encoders: edubaNodeEncoders,
+}
+
+var edubaTrustCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Manage the collaborators this node trusts further.",
+		ShortDescription: `
+A collaboration replicates what the other node added itself. Trusting a
+collaborator extends it to the files that node took from other nodes: from
+the nodes it collaborates with, and the ones it picked by hand. Whom it takes
+files from is then its choice, not this node's.
+
+Trust reaches one node further and ends there. What a trusted node was
+passed on by the nodes it trusts in turn is left out, and so is what it took
+from this node.
+
+No collaborator is trusted by default. The step is this node's alone: for it
+to hold both ways, the other node takes it too.
+`,
+	},
+	Subcommands: map[string]*cmds.Command{
+		"add": edubaTrustAddCmd,
+		"rm":  edubaTrustRmCmd,
+		"ls":  edubaTrustLsCmd,
+	},
+}
+
+var edubaTrustAddCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Trust a collaborator further.",
+		ShortDescription: `
+Registers what the collaborator took from other nodes, now and whenever its
+list changes. Such a file names the collaborator as the node it is from and
+the other node as its origin.
+`,
+	},
+	Arguments: []cmds.Argument{
+		cmds.StringArg("peer", true, false, "Peer ID of the collaborator."),
+	},
+	Type:     EdubaNodeOutput{},
+	Run:      edubaPeerRun((*eduba.Collaborators).Trust),
+	Encoders: edubaNodeEncoders,
+}
+
+var edubaTrustRmCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Take the trust in a collaborator back.",
+		ShortDescription: `
+Removes the files the collaborator passed on, with the copies this node
+pinned for them. The collaboration and the files the collaborator added
+itself stay.
+`,
+	},
+	Arguments: []cmds.Argument{
+		cmds.StringArg("peer", true, false, "Peer ID of the collaborator."),
+	},
+	Type:     EdubaNodeOutput{},
+	Run:      edubaPeerRun((*eduba.Collaborators).Untrust),
+	Encoders: edubaNodeEncoders,
+}
+
+var edubaTrustLsCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "List the collaborators this node trusts further.",
+	},
+	Type:     EdubaNodeOutput{},
+	Run:      edubaPeerList((*eduba.Collaborators).Trusted),
 	Encoders: edubaNodeEncoders,
 }
 
