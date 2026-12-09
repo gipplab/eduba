@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ipfs/boxo/files"
+	"github.com/ipfs/boxo/ipld/merkledag"
 	"github.com/ipfs/boxo/path"
 	"github.com/ipfs/go-cid"
 	"github.com/ipfs/go-datastore"
@@ -16,6 +17,7 @@ import (
 	coreiface "github.com/ipfs/kubo/core/coreiface"
 	"github.com/ipfs/kubo/core/coreiface/options"
 	"github.com/ipfs/kubo/ondemandpin"
+	"github.com/libp2p/go-libp2p/core/peer"
 )
 
 var log = logging.Logger("eduba")
@@ -46,12 +48,19 @@ func NewPublisher(api coreiface.CoreAPI, store *ondemandpin.Store, ds datastore.
 
 // Run publishes until ctx is done.
 func (p *Publisher) Run(ctx context.Context) {
-	ticker := time.NewTicker(publishInterval)
-	defer ticker.Stop()
-	for {
+	every(ctx, publishInterval, func(ctx context.Context) {
 		if err := p.sync(ctx); err != nil && ctx.Err() == nil {
 			log.Warnw("publishing failed, trying again", "error", err)
 		}
+	})
+}
+
+// every runs fn now and then once per interval, until ctx is done.
+func every(ctx context.Context, interval time.Duration, fn func(context.Context)) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		fn(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -63,7 +72,11 @@ func (p *Publisher) Run(ctx context.Context) {
 func (p *Publisher) sync(ctx context.Context) error {
 	settings := p.settings()
 	visible := settings.Visible.WithDefault(false)
-	if err := p.announce(ctx, visible); err != nil {
+	accepted, err := acceptedInvites(ctx, p.ds)
+	if err != nil {
+		return err
+	}
+	if err := p.announce(ctx, visible, accepted); err != nil {
 		return fmt.Errorf("announcing: %w", err)
 	}
 
@@ -75,7 +88,7 @@ func (p *Publisher) sync(ctx context.Context) error {
 		return nil // this node never published, its IPNS name is left alone
 	}
 
-	state, err := p.state(ctx, settings)
+	state, err := p.state(ctx, settings, accepted)
 	if err != nil {
 		return err
 	}
@@ -93,9 +106,10 @@ func (p *Publisher) sync(ctx context.Context) error {
 	return p.publish(ctx, data, published)
 }
 
-// state is what the node shows: its registrations while it is visible, and
-// an empty list once it no longer is.
-func (p *Publisher) state(ctx context.Context, settings config.Eduba) (State, error) {
+// state is what the node shows: its registrations and what its invites
+// derive for others to see while it is visible, and an empty list once it no
+// longer is.
+func (p *Publisher) state(ctx context.Context, settings config.Eduba, accepted []invite) (State, error) {
 	if !settings.Visible.WithDefault(false) {
 		return NewState("", nil), nil
 	}
@@ -103,7 +117,23 @@ func (p *Publisher) state(ctx context.Context, settings config.Eduba) (State, er
 	if err != nil {
 		return State{}, err
 	}
-	return NewState(settings.Alias, records), nil
+	state := NewState(settings.Alias, records)
+
+	self, err := selfID(ctx, p.api)
+	if err != nil {
+		return State{}, err
+	}
+	own, ok, err := ownInvite(ctx, p.ds, self)
+	if err != nil {
+		return State{}, err
+	}
+	if ok {
+		state.Invite = own.seal()
+	}
+	for _, inv := range accepted {
+		state.Accepted = append(state.Accepted, inv.proof(self))
+	}
+	return state, nil
 }
 
 // publish points the IPNS name at data and lets go of the state it pointed
@@ -125,17 +155,32 @@ func (p *Publisher) publish(ctx context.Context, data []byte, previous cid.Cid) 
 	return p.api.Pin().Rm(ctx, path.FromCid(previous))
 }
 
-// announce pins the marker on a visible node, which makes the node one of its
+// announce shows the files that others find a visible node by: the marker,
+// and the meeting file of every invite it accepted.
+func (p *Publisher) announce(ctx context.Context, visible bool, accepted []invite) error {
+	if err := p.show(ctx, []byte(marker), markerPinName, visible); err != nil {
+		return err
+	}
+	for _, inv := range accepted {
+		if err := p.show(ctx, inv.meeting(), meetingPinName, visible); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// show pins a file on a visible node, which makes the node one of its
 // providers, and unpins it on any other.
-func (p *Publisher) announce(ctx context.Context, visible bool) error {
-	_, pinned, err := p.api.Pin().IsPinned(ctx, path.FromCid(MarkerCid))
+func (p *Publisher) show(ctx context.Context, content []byte, name string, visible bool) error {
+	file := fileOf(content)
+	_, pinned, err := p.api.Pin().IsPinned(ctx, file)
 	if err != nil || pinned == visible {
 		return err
 	}
 	if !visible {
-		return p.api.Pin().Rm(ctx, path.FromCid(MarkerCid))
+		return p.api.Pin().Rm(ctx, file)
 	}
-	_, err = p.pin(ctx, []byte(marker), markerPinName)
+	_, err = p.pin(ctx, content, name)
 	return err
 }
 
@@ -152,11 +197,24 @@ func (p *Publisher) pin(ctx context.Context, data []byte, name string) (path.Imm
 	return file, nil
 }
 
-// add stores data as a file. The options are fixed, so the marker has the
-// same CID on every node.
+// add stores data as a file. The options are fixed, so a file has the same
+// CID on every node.
 func (p *Publisher) add(ctx context.Context, data []byte, opts ...options.UnixfsAddOption) (path.ImmutablePath, error) {
 	opts = append(opts, options.Unixfs.CidVersion(1), options.Unixfs.RawLeaves(true))
 	return p.api.Unixfs().Add(ctx, files.NewBytesFile(data), opts...)
+}
+
+// fileOf is where add puts a file that fits into one block.
+func fileOf(content []byte) path.ImmutablePath {
+	return path.FromCid(merkledag.NewRawNode(content).Cid())
+}
+
+func selfID(ctx context.Context, api coreiface.CoreAPI) (peer.ID, error) {
+	self, err := api.Key().Self(ctx)
+	if err != nil {
+		return "", err
+	}
+	return self.ID(), nil
 }
 
 func (p *Publisher) published(ctx context.Context) (cid.Cid, error) {

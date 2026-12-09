@@ -31,7 +31,8 @@ IPNS name and pins a marker file. Other nodes find it among the providers of
 that file and read the list by its peer ID.
 
 A node that collaborates with another registers everything the other one
-publishes for on-demand pinning, now and whenever the list changes.
+publishes for on-demand pinning, now and whenever the list changes. An
+invite code starts a collaboration in both directions.
 `,
 	},
 	Subcommands: map[string]*cmds.Command{
@@ -39,6 +40,7 @@ publishes for on-demand pinning, now and whenever the list changes.
 		"show":   edubaShowCmd,
 		"peer":   edubaPeerCmd,
 		"collab": edubaCollabCmd,
+		"invite": edubaInviteCmd,
 		"block":  edubaBlockCmd,
 	},
 }
@@ -191,6 +193,23 @@ func edubaCollaborators(req *cmds.Request, env cmds.Environment) (*eduba.Collabo
 	return eduba.NewCollaborators(api, n.Pinning, n.OnDemandPinStore, n.Repo.Datastore(), n.OnDemandPinChecker), nil
 }
 
+// edubaReplicating is edubaCollaborators for a command that starts a
+// collaboration, which takes on-demand pinning.
+func edubaReplicating(req *cmds.Request, env cmds.Environment) (*eduba.Collaborators, error) {
+	n, err := cmdenv.GetNode(env)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := n.Repo.Config()
+	if err != nil {
+		return nil, err
+	}
+	if !cfg.Experimental.OnDemandPinningEnabled {
+		return nil, fmt.Errorf("on-demand pinning is not enabled; set Experimental.OnDemandPinningEnabled = true in config")
+	}
+	return edubaCollaborators(req, env)
+}
+
 var edubaPeerCmd = &cmds.Command{
 	Status: cmds.Experimental,
 	Helptext: cmds.HelpText{
@@ -320,19 +339,7 @@ registrations up to date at once.
 	},
 	Type: EdubaNodeOutput{},
 	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
-		n, err := cmdenv.GetNode(env)
-		if err != nil {
-			return err
-		}
-		cfg, err := n.Repo.Config()
-		if err != nil {
-			return err
-		}
-		if !cfg.Experimental.OnDemandPinningEnabled {
-			return fmt.Errorf("on-demand pinning is not enabled; set Experimental.OnDemandPinningEnabled = true in config")
-		}
-
-		collaborators, err := edubaCollaborators(req, env)
+		collaborators, err := edubaReplicating(req, env)
 		if err != nil {
 			return err
 		}
@@ -389,6 +396,166 @@ var edubaCollabLsCmd = &cmds.Command{
 	},
 	Type:     EdubaNodeOutput{},
 	Run:      edubaPeerList((*eduba.Collaborators).List),
+	Encoders: edubaNodeEncoders,
+}
+
+type EdubaInviteOutput struct {
+	Code string
+}
+
+var edubaInviteEncoders = cmds.EncoderMap{
+	cmds.Text: cmds.MakeTypedEncoder(func(req *cmds.Request, w io.Writer, out *EdubaInviteOutput) error {
+		if out.Code == "" {
+			return nil
+		}
+		_, err := fmt.Fprintln(w, out.Code)
+		return err
+	}),
+}
+
+var edubaInviteCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Manage the invite code of this node.",
+		ShortDescription: `
+An invite code starts a collaboration in both directions. A node that accepts
+it collaborates with this node, and this node collaborates with it in return,
+without asking again.
+
+One code serves everyone it is passed to. Whoever has it can make this node
+replicate what they publish, so hand it out as carefully as you would start a
+collaboration yourself. 'ipfs eduba invite new' replaces a code that went too
+far, and 'ipfs eduba invite rm' leaves the node without one, as it is by
+default. Then no node is added this way.
+
+The code is not sent to the node that handed it out. A node that accepts it
+publishes a proof that it holds the code, which takes the code to check.
+Both nodes have to be visible, see Eduba.Visible.
+`,
+	},
+	Subcommands: map[string]*cmds.Command{
+		"new":     edubaInviteNewCmd,
+		"show":    edubaInviteShowCmd,
+		"rm":      edubaInviteRmCmd,
+		"accept":  edubaInviteAcceptCmd,
+		"welcome": edubaInviteWelcomeCmd,
+	},
+}
+
+var edubaInviteNewCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Create the invite code of this node.",
+		ShortDescription: `
+Prints a new code. A code this node had before stops working: no more nodes
+join with it, and the collaborations it started stay.
+`,
+	},
+	Type: EdubaInviteOutput{},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		collaborators, err := edubaReplicating(req, env)
+		if err != nil {
+			return err
+		}
+		code, err := collaborators.NewInvite(req.Context)
+		if err != nil {
+			return err
+		}
+		return res.Emit(&EdubaInviteOutput{Code: code})
+	},
+	Encoders: edubaInviteEncoders,
+}
+
+var edubaInviteShowCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Show the invite code of this node.",
+		ShortDescription: `
+Prints nothing while the node has no code.
+`,
+	},
+	Type: EdubaInviteOutput{},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		collaborators, err := edubaCollaborators(req, env)
+		if err != nil {
+			return err
+		}
+		code, err := collaborators.InviteCode(req.Context)
+		if err != nil {
+			return err
+		}
+		return res.Emit(&EdubaInviteOutput{Code: code})
+	},
+	Encoders: edubaInviteEncoders,
+}
+
+var edubaInviteRmCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Withdraw the invite code of this node.",
+		ShortDescription: `
+No more nodes join with the code. The collaborations it started stay until
+'ipfs eduba collab rm' ends them.
+`,
+	},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		collaborators, err := edubaCollaborators(req, env)
+		if err != nil {
+			return err
+		}
+		return collaborators.Withdraw(req.Context)
+	},
+}
+
+var edubaInviteAcceptCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Accept the invite code of another node.",
+		ShortDescription: `
+Collaborates with the node that handed out the code, as 'ipfs eduba collab
+add' does, and prints its peer ID. That node finds this one within minutes
+and collaborates in return.
+
+The code has to be the one that node shows in what it publishes. This node
+looks for half a minute before it gives up: a new code takes a moment to be
+published, and a withdrawn one never is. Nothing is started with a code that
+is not confirmed.
+
+The code is kept with the collaboration. 'ipfs eduba collab rm' ends both.
+`,
+	},
+	Arguments: []cmds.Argument{
+		cmds.StringArg("code", true, false, "Invite code of the other node."),
+	},
+	Type: EdubaNodeOutput{},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		collaborators, err := edubaReplicating(req, env)
+		if err != nil {
+			return err
+		}
+		host, err := collaborators.Accept(req.Context, req.Arguments[0])
+		if err != nil {
+			return err
+		}
+		return emitNode(res, host)
+	},
+	Encoders: edubaNodeEncoders,
+}
+
+var edubaInviteWelcomeCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Collaborate with the nodes that accepted the invite code.",
+		ShortDescription: `
+Looks for the nodes that accepted the code of this node, starts collaborating
+with the new ones and prints them. The daemon does this every 5 minutes.
+
+A node is added once. After its collaboration was ended, it comes back only
+with a new code.
+`,
+	},
+	Type:     EdubaNodeOutput{},
+	Run:      edubaPeerList((*eduba.Collaborators).Welcome),
 	Encoders: edubaNodeEncoders,
 }
 

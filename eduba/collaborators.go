@@ -55,18 +55,16 @@ func NewCollaborators(api coreiface.CoreAPI, pins pin.Pinner, store *ondemandpin
 	return &Collaborators{api: api, pins: pins, store: store, ds: ds, checker: checker}
 }
 
-// Run follows the collaborators until ctx is done.
+// Run follows the collaborators and welcomes the nodes that accepted the
+// invite, until ctx is done. A guest that is slow to read does not hold up
+// the collaborators.
 func (c *Collaborators) Run(ctx context.Context) {
-	ticker := time.NewTicker(followInterval)
-	defer ticker.Stop()
-	for {
-		c.follow(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
+	go every(ctx, followInterval, func(ctx context.Context) {
+		if _, err := c.Welcome(ctx); err != nil && ctx.Err() == nil {
+			log.Infow("nodes with the invite not looked for", "error", err)
 		}
-	}
+	})
+	every(ctx, followInterval, c.follow)
 }
 
 func (c *Collaborators) follow(ctx context.Context) {
@@ -105,11 +103,11 @@ func (c *Collaborators) Remember(ctx context.Context, id peer.ID) error {
 
 // other reports an error for the ID of this node itself.
 func (c *Collaborators) other(ctx context.Context, id peer.ID) error {
-	self, err := c.api.Key().Self(ctx)
+	self, err := selfID(ctx, c.api)
 	if err != nil {
 		return err
 	}
-	if self.ID() == id {
+	if self == id {
 		return ErrSelf
 	}
 	return nil
@@ -145,11 +143,24 @@ func (c *Collaborators) Add(ctx context.Context, id peer.ID) error {
 	if err != nil {
 		return err
 	}
+	return c.join(ctx, id, state)
+}
+
+// join makes id a collaborator and replicates what it publishes in state.
+func (c *Collaborators) join(ctx context.Context, id peer.ID, state State) error {
 	if err := c.ds.Put(ctx, peersKey.ChildString(id.String()), nil); err != nil {
 		return err
 	}
-	if err := c.ds.Put(ctx, collaboratorsKey.ChildString(id.String()), nil); err != nil {
+	key := collaboratorsKey.ChildString(id.String())
+	joined, err := c.ds.Has(ctx, key)
+	if err != nil {
 		return err
+	}
+	// a collaborator keeps the invite that this node accepted from it
+	if !joined {
+		if err := c.ds.Put(ctx, key, nil); err != nil {
+			return err
+		}
 	}
 	return c.mirror(ctx, id, state)
 }
@@ -189,19 +200,25 @@ func (c *Collaborators) mirror(ctx context.Context, id peer.ID, state State) err
 	})
 }
 
-// Remove ends the collaboration with id. With prune it also removes every
-// file that was taken from id.
+// Remove ends the collaboration with id, and gives back the invite that this
+// node accepted from id. With prune it also removes every file that was
+// taken from id.
 func (c *Collaborators) Remove(ctx context.Context, id peer.ID, prune bool) error {
 	key := collaboratorsKey.ChildString(id.String())
-	has, err := c.ds.Has(ctx, key)
+	secret, err := c.ds.Get(ctx, key)
+	if errors.Is(err, datastore.ErrNotFound) {
+		return fmt.Errorf("%s: %w", id, ErrNotCollaborating)
+	}
 	if err != nil {
 		return err
 	}
-	if !has {
-		return fmt.Errorf("%s: %w", id, ErrNotCollaborating)
-	}
 	if err := c.ds.Delete(ctx, key); err != nil {
 		return err
+	}
+	if len(secret) > 0 {
+		if err := c.release(ctx, invite{host: id, secret: secret}); err != nil {
+			return err
+		}
 	}
 	if !prune {
 		return nil

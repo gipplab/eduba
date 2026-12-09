@@ -271,3 +271,117 @@ func TestEdubaCollaboration(t *testing.T) {
 		assert.Contains(t, res.Stderr.String(), "cannot add itself")
 	})
 }
+
+func TestEdubaInvite(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a node has no code until it is given one", func(t *testing.T) {
+		t.Parallel()
+		node := harness.NewT(t).NewNode().Init("--profile=test,eduba").StartDaemon("--offline")
+		defer node.StopDaemon()
+		show := func() string { return node.IPFS("eduba", "invite", "show").Stdout.Trimmed() }
+
+		assert.Empty(t, show())
+		assert.Empty(t, node.IPFS("eduba", "invite", "welcome").Stdout.Trimmed())
+
+		code := node.IPFS("eduba", "invite", "new").Stdout.Trimmed()
+		assert.Regexp(t, `^eduba1[a-z2-7]+$`, code)
+		assert.Equal(t, code, show())
+		assert.NotEqual(t, code, node.IPFS("eduba", "invite", "new").Stdout.Trimmed())
+
+		own := node.RunIPFS("eduba", "invite", "accept", code)
+		assert.NotEqual(t, 0, own.ExitCode())
+		assert.Contains(t, own.Stderr.String(), "cannot add itself")
+		other := node.RunIPFS("eduba", "invite", "accept", node.PeerID().String())
+		assert.NotEqual(t, 0, other.ExitCode())
+		assert.Contains(t, other.Stderr.String(), "not an invite code")
+
+		node.IPFS("eduba", "invite", "rm")
+		assert.Empty(t, show())
+	})
+
+	// Two nodes with a file each. What prepare does to the host is there
+	// before the daemons start, so it is in the first state the host
+	// publishes.
+	start := func(t *testing.T, prepare func(host *harness.Node)) (host, guest *harness.Node, ofGuest string) {
+		nodes := harness.NewT(t).NewNodes(2).Init("--profile=test,eduba")
+		edubaRegister(nodes[0], "of the host in "+t.Name(), "host.txt")
+		ofGuest = edubaRegister(nodes[1], "of the guest in "+t.Name(), "guest.txt")
+		prepare(nodes[0])
+		nodes.StartDaemons().Connect()
+		t.Cleanup(func() { nodes.StopDaemons() })
+		return nodes[0], nodes[1], ofGuest
+	}
+	collaborators := func(node *harness.Node) string {
+		return node.RunIPFS("eduba", "collab", "ls").Stdout.Trimmed()
+	}
+
+	t.Run("a node that accepts the code and its host collaborate with each other", func(t *testing.T) {
+		t.Parallel()
+		var code string
+		host, guest, ofGuest := start(t, func(host *harness.Node) {
+			code = host.IPFS("eduba", "invite", "new").Stdout.Trimmed()
+		})
+		hostID, guestID := host.PeerID().String(), guest.PeerID().String()
+
+		// the code is good once the host has published its state
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			accepted := guest.RunIPFS("eduba", "invite", "accept", code)
+			assert.Equal(ct, hostID, accepted.Stdout.Trimmed(), accepted.Stderr.String())
+		}, 2*time.Minute, time.Second)
+		assert.Equal(t, hostID, collaborators(guest))
+		assert.Contains(t, guest.IPFS("pin", "ondemand", "ls").Stdout.String(), "from="+hostID)
+
+		// the daemon looks for guests every few minutes, the command at once
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			host.RunIPFS("eduba", "invite", "welcome")
+			assert.Equal(ct, guestID, collaborators(host))
+		}, 3*time.Minute, time.Second)
+		registered := host.IPFS("pin", "ondemand", "ls").Stdout.String()
+		assert.Contains(t, registered, ofGuest)
+		assert.Contains(t, registered, "from="+guestID)
+
+		// a collaboration that the host ended is not started again
+		host.IPFS("eduba", "collab", "rm", guestID)
+		assert.Empty(t, host.IPFS("eduba", "invite", "welcome").Stdout.Trimmed())
+		assert.Empty(t, collaborators(host))
+
+		// the guest gives the code back with the collaboration
+		pins := func() string { return guest.IPFS("pin", "ls", "--names").Stdout.String() }
+		assert.Contains(t, pins(), "eduba:invite")
+		guest.IPFS("eduba", "collab", "rm", hostID)
+		assert.NotContains(t, pins(), "eduba:invite")
+	})
+
+	t.Run("a code works as soon as it was created", func(t *testing.T) {
+		t.Parallel()
+		host, guest, _ := start(t, func(*harness.Node) {})
+		hostID := host.PeerID().String()
+		// the host has published a state by now, without a code
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Equal(ct, 0, guest.RunIPFS("eduba", "show", hostID).ExitCode())
+		}, 2*time.Minute, time.Second)
+
+		code := host.IPFS("eduba", "invite", "new").Stdout.Trimmed()
+		assert.Equal(t, hostID, guest.IPFS("eduba", "invite", "accept", code).Stdout.Trimmed())
+	})
+
+	t.Run("a code that was withdrawn brings no one in", func(t *testing.T) {
+		t.Parallel()
+		var code string
+		host, guest, _ := start(t, func(host *harness.Node) {
+			code = host.IPFS("eduba", "invite", "new").Stdout.Trimmed()
+			host.IPFS("eduba", "invite", "rm")
+		})
+
+		// the guest reads the host's state for a while before it gives up
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			refused := guest.RunIPFS("eduba", "invite", "accept", code)
+			assert.Contains(ct, refused.Stderr.String(), "not confirmed")
+		}, 3*time.Minute, time.Second)
+		assert.Empty(t, collaborators(guest))
+
+		assert.Empty(t, host.IPFS("eduba", "invite", "welcome").Stdout.Trimmed())
+		assert.Empty(t, collaborators(host))
+	})
+}

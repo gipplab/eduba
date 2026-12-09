@@ -4,6 +4,9 @@
 // A visible node publishes a State under its IPNS name and pins the marker
 // file. Other nodes find it among the providers of the marker and read its
 // state by its peer ID.
+//
+// A node collaborates with the nodes it chose, and with the ones that hold
+// the invite it handed out.
 package eduba
 
 import (
@@ -48,6 +51,11 @@ type State struct {
 	Version int
 	Name    string `json:",omitempty"` // the alias the node gave itself
 	Files   []File
+
+	// Invite is the seal of the invite the node hands out, and Accepted has
+	// a proof for every invite of another node that it accepted.
+	Invite   []byte   `json:",omitempty"`
+	Accepted [][]byte `json:",omitempty"`
 }
 
 // File is a CID that the node has registered for on-demand pinning.

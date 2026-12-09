@@ -37,6 +37,7 @@ From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was
 - Visible nodes, see [`Eduba.Visible`](docs/config.md#edubavisible). A visible node publishes the list of its files under its IPNS name, with the alias from [`Eduba.Alias`](docs/config.md#edubaalias). `ipfs eduba nodes` finds visible nodes and `ipfs eduba show <peer ID>` reads what one publishes. The profile makes a node visible.
 - A list of other nodes that stay in view until they are forgotten: `ipfs eduba peer`.
 - Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`.
+- An invite code, see below: `ipfs eduba invite`. It starts a collaboration in both directions with everyone who has it.
 - The launcher `bin/eduba`.
 
 ## How the UI maps to the node
@@ -134,3 +135,45 @@ $ ipfs eduba collab rm --prune <peer ID>
 ```
 
 Removing a file unpins it and stops this node from announcing it. The data leaves the disk with the next garbage collection: `ipfs repo gc`, or the one a full node runs to make room. What this node announced before stays in the DHT for up to 48 hours, and the list it published was readable by anyone in the meantime.
+
+## Invite code
+
+A collaboration goes one way. A node that collaborates with yours replicates your files, and yours does nothing for it until you start a collaboration with it yourself.
+An invite code starts both at once, for everyone you pass it to:
+
+```console
+$ ipfs eduba invite new
+eduba1...
+```
+
+And on the other node:
+
+```console
+$ ipfs eduba invite accept eduba1...
+```
+
+- The node that accepts the code collaborates with yours at once.
+- Your node finds it within about 5 minutes and collaborates in return, without asking you. `ipfs eduba invite welcome` looks at once.
+- A node is taken in once. After you ended its collaboration, the code does not bring it back.
+- The other node keeps the code with its collaboration, and gives it back when it ends the collaboration.
+
+A node has no code until it is given one. Without a code nobody is added this way.
+
+One code is for all the people you pass it to, and nothing ties it to them. Whoever gets hold of it can make your node replicate what they publish, as every collaborator can. So pass it on as carefully as you would start a collaboration, and replace or withdraw it once it went further than it should:
+
+```console
+$ ipfs eduba invite new
+$ ipfs eduba invite rm
+```
+
+Either way the old code brings in no more nodes, and a node that tries to accept it starts nothing. The collaborations it started stay until you end them, each with `ipfs eduba collab rm`.
+What limits the harm of a code that got around is the rule for a full storage: files of other nodes never push out your own.
+
+The code is not sent to your node. This is what travels, over IPNS and the DHT alone:
+
+- The code holds the peer ID of your node and a secret. The secret is never published.
+- Your node adds a seal to the list it publishes, derived from the secret. A node that is about to accept the code sees from it that the code is still good. A new code is published within seconds, and the other node looks for the seal for half a minute. Without it, it cannot tell a withdrawn code from a list that is not the latest, so it asks to try again later.
+- A node that accepted the code adds a proof to its list, derived from the secret and both peer IDs. It takes the code to compute it, and it is of no use in the list of a third node.
+- The nodes that accepted the code pin a small file, derived from the secret, and your node finds them among its providers. Any peer can provide that file, so your node takes in only a node whose list has the proof.
+
+Both nodes have to be [visible](#visible-nodes). An invisible node publishes neither a seal nor a proof.

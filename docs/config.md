@@ -1292,6 +1292,7 @@ When `true`, the node tells the network which files it replicates:
 
 - It publishes the list of its [on-demand pins](#ondemandpinning), with their names and the node each was taken from, under its own [IPNS](https://docs.ipfs.tech/concepts/ipns/) name. Anyone who knows the peer ID can read the list with `ipfs eduba show <peer ID>`, and anyone who has a CID from it can fetch that file.
 - It pins a small marker file, the same on every node. The providers of that file are the visible nodes, which is how `ipfs eduba nodes` finds them.
+- For its [invite code](../EDUBA.md#invite-code), and for each one it accepted from another node, it adds a value to the list that is derived from the code and does not reveal it. For an accepted code it also pins a small file, by which the node that handed out the code finds it. A node has no invite code unless `ipfs eduba invite new` gave it one.
 
 The list uses the IPNS name of the node's own key. A node that already publishes something else under that name loses it once this option is on.
 
