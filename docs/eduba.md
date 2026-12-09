@@ -8,7 +8,7 @@ The signs 𒂍𒁾𒁀 in the UI are outlines from Noto Sans Cuneiform (SIL Open
 ## A download
 
 A download creates its data in `.eduba` in your home folder (override with `EDUBA_PATH`) and runs until Ctrl+C or until its window is closed.
-To update, unpack a newer archive over the old one. The data stays.
+To update, run the command of the [README](../README.md#install) again, or unpack a newer archive over the old one. The data stays.
 
 The `ipfs` commands in this document work with a download too. Use the `ipfs` in the `eduba` folder and point it at the data of the node:
 
