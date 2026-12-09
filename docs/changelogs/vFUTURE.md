@@ -38,6 +38,7 @@ New CLI commands under `ipfs pin ondemand`:
 - `add` register CIDs for on-demand pinning (`--adopt` hands an existing recursive pin over to the checker)
 - `rm` deregister and unpin
 - `ls` list registered CIDs (use `--live` for DHT provider counts; errors if routing is unavailable; timed-out lookups show as unknown)
+- `check` have the checker look at registered CIDs now, where it would wait until their next check is due
 
 Design highlights:
 

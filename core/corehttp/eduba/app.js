@@ -684,6 +684,8 @@ async function checkNow () {
   button.disabled = true
   try {
     for (const file of await countNow(some)) live.set(file.Cid, file.Providers)
+    // the node checks them as well, so its own count is up to date when these are dropped
+    await api('pin/ondemand/check', some.map((file) => ['arg', file.Cid]))
     clearTimeout(expiry)
     expiry = setTimeout(() => {
       live.clear()

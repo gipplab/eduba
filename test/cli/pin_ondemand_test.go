@@ -119,6 +119,32 @@ func TestPinOnDemand(t *testing.T) {
 		assert.Contains(t, limited.Stdout.String(), "providers=1")
 	})
 
+	t.Run("check counts again before the next check is due", func(t *testing.T) {
+		t.Parallel()
+		nodes := harness.NewT(t).NewNodes(2).Init()
+		nodes[1].UpdateConfig(enable)
+		nodes.StartDaemons().Connect()
+		defer nodes.StopDaemons()
+
+		// the first check finds no other provider and is not due again for minutes
+		content := "counted again " + time.Now().String()
+		cid := nodes[1].IPFSAddStr(content, "--pin=false")
+		nodes[1].IPFS("pin", "ondemand", "add", cid)
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Contains(ct, onDemandRecord(nodes[1], cid), `"LastProviderCount":0`)
+		}, time.Minute, 500*time.Millisecond)
+
+		require.Equal(t, cid, nodes[0].IPFSAddStr(content))
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			nodes[1].IPFS("pin", "ondemand", "check", cid)
+			assert.Contains(ct, onDemandRecord(nodes[1], cid), `"LastProviderCount":1`)
+		}, time.Minute, time.Second)
+
+		unknown := nodes[1].RunIPFS("pin", "ondemand", "check", nodes[0].IPFSAddStr("not registered"))
+		assert.Equal(t, 1, unknown.ExitCode())
+		assert.Contains(t, unknown.Stderr.String(), "not registered")
+	})
+
 	// Without a daemon nothing decides on the registration.
 	t.Run("a registered upload outlasts a garbage collection", func(t *testing.T) {
 		t.Parallel()

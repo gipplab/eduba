@@ -65,6 +65,7 @@ For the `ipfs` commands in this document, use `docker exec eduba ipfs`, or `dock
 - `ipfs pin ondemand add --name` and `--from`, a display name and the node a file was taken from, stored with the registration.
 - `ipfs pin ondemand ls --live --num-providers`, a live count that ends once it has found that many providers.
 - `ipfs pin ondemand add --adopt`, which hands the pin of a file that was just added over to the checker.
+- `ipfs pin ondemand check`, which has the checker look at a file now, where it would wait until its next check is due.
 - A threshold below which a node keeps every copy, see below: [`OnDemandPinning.UnpinThreshold`](config.md#ondemandpinningunpinthreshold). The profile sets it to 70%.
 - A rule for a node whose storage is full, see below: [`OnDemandPinning.MakeRoom`](config.md#ondemandpinningmakeroom). The profile turns it on.
 - Visible nodes, see [`Eduba.Visible`](config.md#edubavisible). A visible node publishes the list of its files under its IPNS name, with the alias from [`Eduba.Alias`](config.md#edubaalias). `ipfs eduba nodes` finds visible nodes and `ipfs eduba show <peer ID>` reads what one publishes. The profile makes a node visible.
@@ -87,7 +88,7 @@ Files added in the UI are added with a pin, which `ipfs pin ondemand add --adopt
 
 A list shows its first 10 entries, and "Show more" at its end adds as many again. Next to it, "per page" changes that to 20, 50 or 100, which the browser remembers. That holds for the files of this node, for what is in a folder and for the files of another node.
 With more than 10 files a field above the list finds the files of this node: by a part of their name, by six or more characters of their CID, or by a link to them.
-The page asks the node about copies and folders only for the entries it shows, so "Check now" counts the copies of those.
+The page asks the node about copies and folders only for the entries it shows, so "Check now" counts the copies of those. It also has the node check them again, `ipfs pin ondemand check`, so that the count stays after the page is loaded anew.
 
 "Copy link" gives a link through the public gateway in [`Eduba.ShareGateway`](config.md#edubasharegateway), which opens in any browser. Without a gateway it is an `ipfs://` link.
 A link carries no file name, so the UI asks for one when a file is added by its link.

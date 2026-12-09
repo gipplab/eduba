@@ -41,9 +41,10 @@ to pin without ever unpinning.
 `,
 	},
 	Subcommands: map[string]*cmds.Command{
-		"add": addOnDemandPinCmd,
-		"rm":  rmOnDemandPinCmd,
-		"ls":  listOnDemandPinCmd,
+		"add":   addOnDemandPinCmd,
+		"rm":    rmOnDemandPinCmd,
+		"ls":    listOnDemandPinCmd,
+		"check": checkOnDemandPinCmd,
 	},
 }
 
@@ -247,6 +248,65 @@ Works when on-demand pinning is disabled, to clear old registrations.
 	Encoders: cmds.EncoderMap{
 		cmds.Text: cmds.MakeTypedEncoder(func(req *cmds.Request, w io.Writer, out *OnDemandPinOutput) error {
 			fmt.Fprintf(w, "removed %s from on-demand pinning\n", out.Cid)
+			return nil
+		}),
+	},
+}
+
+var checkOnDemandPinCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Check registered CIDs now.",
+		ShortDescription: `
+Has the checker look at the CID(s) right away, where it would wait until
+their next check is due. As with every check it counts the providers, keeps
+the count and pins the content or starts to release it. The command returns
+before the check is done: 'ipfs pin ondemand ls' shows its result.
+`,
+	},
+	Arguments: []cmds.Argument{
+		cmds.StringArg("cid", true, true, "CID(s) to check."),
+	},
+	Type: OnDemandPinOutput{},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		n, err := cmdenv.GetNode(env)
+		if err != nil {
+			return err
+		}
+		checker := n.OnDemandPinChecker
+		if checker == nil {
+			return fmt.Errorf("the checker is not running; it needs a daemon with Experimental.OnDemandPinningEnabled = true in config")
+		}
+		api, err := cmdenv.GetApi(env, req)
+		if err != nil {
+			return err
+		}
+
+		for _, arg := range req.Arguments {
+			p, err := cmdutils.PathOrCidPath(arg)
+			if err != nil {
+				return fmt.Errorf("invalid CID or path %q: %w", arg, err)
+			}
+			rp, _, err := api.ResolvePath(req.Context, p)
+			if err != nil {
+				return fmt.Errorf("resolving %q: %w", arg, err)
+			}
+			c := rp.RootCid()
+
+			if _, err := n.OnDemandPinStore.Get(req.Context, c); err != nil {
+				return err
+			}
+			checker.Enqueue(c)
+
+			if err := res.Emit(&OnDemandPinOutput{Cid: c.String()}); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
+	Encoders: cmds.EncoderMap{
+		cmds.Text: cmds.MakeTypedEncoder(func(req *cmds.Request, w io.Writer, out *OnDemandPinOutput) error {
+			fmt.Fprintf(w, "checking %s\n", out.Cid)
 			return nil
 		}),
 	},

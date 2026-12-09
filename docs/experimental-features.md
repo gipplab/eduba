@@ -635,7 +635,7 @@ on-demand pinning to lend one node's spare storage to keep rare content alive.
 
 The feature consists of:
 
-- A **registry** of CIDs to monitor, managed via `ipfs pin ondemand add|rm|ls`.
+- A **registry** of CIDs to monitor, managed via `ipfs pin ondemand add|rm|ls|check`.
 - A **background checker** that periodically queries the DHT for each
   registered CID and pins or unpins accordingly. Failed CIDs are retried
   with exponential backoff (max 72h).
@@ -714,6 +714,9 @@ ipfs pin ondemand add --adopt "$(ipfs add -Q file.txt)"
 ipfs pin ondemand ls
 ipfs pin ondemand ls --live
 ipfs pin ondemand ls --live --num-providers=6
+
+# Have the checker look at a CID now instead of at its next check
+ipfs pin ondemand check QmExample
 
 # Remove a CID from on-demand monitoring (also unpins if checker had pinned it)
 ipfs pin ondemand rm QmExample

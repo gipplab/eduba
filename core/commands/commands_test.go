@@ -198,6 +198,7 @@ func TestCommands(t *testing.T) {
 		"/pin/ondemand/add",
 		"/pin/ondemand/rm",
 		"/pin/ondemand/ls",
+		"/pin/ondemand/check",
 		"/pin/rm",
 		"/pin/update",
 		"/pin/verify",
