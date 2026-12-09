@@ -20,6 +20,7 @@ const shown = new Map() // list -> how many of its entries are drawn, once "Show
 const nodes = new Map() // peer ID -> what that node publishes: its Name and Files
 let peers = new Set() // peer IDs of the nodes that were added and not forgotten
 let collaborators = new Set() // peer IDs of the nodes this one collaborates with
+let trusted = new Set() // peer IDs of the collaborators whose taken files are replicated too
 let blocked = new Set() // Cids that collaborations leave out
 let self = '' // peer ID of this node
 let alias = '' // the name this node gives itself
@@ -212,12 +213,13 @@ function nameCell (name, folder, depth) {
 }
 
 // The node a file came from, which for a file that was added here is this one.
-// Its name stands for its peer ID, and a click copies that.
+// A file that a trusted node passed on names the node that one had it from
+// first. The name stands for a peer ID, and a click copies that.
 function sourceCell (file) {
-  const id = file.From || self
+  const id = file.Origin || file.From || self
   const td = el('td', 'source')
   if (!id) return td
-  const button = el('button', 'named', called(id))
+  const button = el('button', 'named', file.Origin ? `${called(id)} via ${called(file.From)}` : called(id))
   button.type = 'button'
   button.title = `Copy peer ID ${id}`
   copyOnClick(button, () => id)
@@ -309,11 +311,19 @@ function nodeRow (id) {
   const notes = [nodes.has(id) ? `${listed.length.toLocaleString()} ${listed.length === 1 ? 'file' : 'files'}` : 'not reached']
   const yours = listed.filter((file) => file.From === self).length
   if (yours > 0) notes.push(`${yours} of yours`)
-  if (joined) notes.unshift('collaborating')
+  const further = trusted.has(id)
+  if (joined) notes.unshift(further ? 'trusted' : 'collaborating')
 
-  // the cross ends a collaboration first, and forgets the node after that
+  // two rings start a collaboration, three extend it to what the node took
+  // from others. The cross ends a collaboration first, and forgets the node
+  // after that.
   const actions = el('td', 'actions')
-  if (!joined) {
+  if (joined) {
+    const trust = action('button', 'trust', further ? 'Stop replicating data this node holds from others' : 'Replicate data this node holds from others too')
+    trust.ariaPressed = further
+    trust.onclick = () => (further ? untrust(id) : entrust(id))
+    actions.append(trust)
+  } else {
     const join = action('button', 'collaborate', 'Collaborate')
     join.onclick = () => collaborate(id)
     actions.append(join)
@@ -553,6 +563,32 @@ You can remove single files afterwards and end the collaboration at any time.`
   })
 }
 
+// Trusting a collaborator makes its choice of other nodes count here: this
+// device takes what that node took from them.
+async function entrust (id) {
+  const question = `Trust ${nodeName(id)} further?
+
+This device will also replicate the files that node took from other nodes, now and later, without asking you again. Whom it takes files from is its choice, not yours.
+
+You can take this back at any time.`
+  if (!await ask(question, [['', 'Cancel'], ['ok', 'Trust']])) return
+
+  await change(async () => {
+    await api('eduba/trust/add', { arg: id, timeout: '120s' })
+    trusted.add(id)
+  })
+}
+
+async function untrust (id) {
+  const question = `Stop replicating what ${nodeName(id)} took from other nodes? This device removes those files from your list. The files that node added itself stay.`
+  if (!await ask(question, [['', 'Keep'], ['ok', 'Stop', true]])) return
+
+  await change(async () => {
+    await api('eduba/trust/rm', { arg: id })
+    trusted.delete(id)
+  })
+}
+
 // An invite code starts a collaboration with the node that handed it out,
 // which collaborates in return. Resolves with that node, or with nothing
 // when the user declines.
@@ -624,6 +660,7 @@ async function leave (id) {
   await change(async () => {
     await api('eduba/collab/rm', { arg: id, prune: answer === 'prune' })
     collaborators.delete(id)
+    trusted.delete(id)
   })
 }
 
@@ -713,11 +750,12 @@ function look (id) {
 
 async function findNodes () {
   try {
-    const [added, joined, left, [own]] = await Promise.all([
-      api('eduba/peer/ls'), api('eduba/collab/ls'), api('eduba/block/ls'), api('eduba/invite/show')
+    const [added, joined, further, left, [own]] = await Promise.all([
+      api('eduba/peer/ls'), api('eduba/collab/ls'), api('eduba/trust/ls'), api('eduba/block/ls'), api('eduba/invite/show')
     ])
     peers = new Set(added.map((peer) => peer.ID))
     collaborators = new Set(joined.map((peer) => peer.ID))
+    trusted = new Set(further.map((peer) => peer.ID))
     blocked = new Set(left.map((entry) => entry.Cid))
     invite = own.Code
     showInvite()

@@ -68,6 +68,7 @@ The same field takes the invite code of another node, `ipfs eduba invite accept`
 An added node stays listed, also while it cannot be reached, until its cross forgets it.
 A file of another node that is added from there is registered like any other, with `--from` set to that node.
 The two rings on a node start a collaboration, `ipfs eduba collab add`. Its cross then ends the collaboration first.
+On a collaborator three rings take their place. They trust that node further, `ipfs eduba trust add`, and turn gold: this node then also replicates what that node took from others. Such a file names both nodes, as in "third via host", and a click copies the peer ID of the first.
 The two pages on one of its files add that file alone. Files taken from another node are shown in gold.
 Removing a file that a collaborator lists blocks it, `ipfs eduba block add`.
 

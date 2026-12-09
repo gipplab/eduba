@@ -154,6 +154,7 @@ td:last-child { padding-right: 0; }
 .icon { display: inline-flex; padding: 5px; border: 0; background: none; color: var(--link); }
 .icon:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .icon.quiet { color: var(--dim); }
+.icon[aria-pressed="true"] { color: var(--gold); }
 /* an icon that copies has a tick as its second icon and shows one of the two */
 .icon:not(.copied) svg + svg, .icon.copied svg:first-child { display: none; }
 
