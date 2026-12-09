@@ -1,5 +1,5 @@
 import { api, stream, upload } from './api.js'
-import { $, el, icon, action, copyOnClick, ask, askName } from './dom.js'
+import { $, el, icon, action, copy, copyOnClick, ask, askName } from './dom.js'
 import { parseLink, shareLink } from './links.js'
 
 const LIVE_TTL = 2 * 60 * 1000
@@ -9,6 +9,7 @@ const SIZES = [10, 20, 50, 100] // entries a list can show at a time, the first 
 const SIZE_KEY = 'per-page' // where the browser keeps that choice
 const TAIL = 6 // characters of an ID that are enough to tell it from others
 const OWN = 'own' // names the list of the own files, as a peer ID or a path names another
+const INVITE = /^eduba1[a-z2-7]+$/i // an invite code, which a peer ID never looks like
 const live = new Map() // Cid -> other copies found by "Check now", kept for LIVE_TTL
 const more = new Map() // Cid -> other copies of a file that has just enough, counted for this page
 const asked = new Map() // Cid -> when this page last asked for that count
@@ -22,6 +23,7 @@ let collaborators = new Set() // peer IDs of the nodes this one collaborates wit
 let blocked = new Set() // Cids that collaborations leave out
 let self = '' // peer ID of this node
 let alias = '' // the name this node gives itself
+let invite = '' // the invite code of this node, empty without one
 let target = 5 // other copies a file should have, until the config is read
 let gateway = ''
 let shareGateway = '' // host of the public gateway for copied links
@@ -438,7 +440,9 @@ function job (name) {
 
 function explain (error) {
   if (error.message.includes('invalid peer ID')) return 'This is not a peer ID.'
-  if (error.message.includes('cannot add itself')) return 'This is the peer ID of this node.'
+  if (error.message.includes('not an invite code')) return 'This is not an invite code.'
+  if (error.message.includes('not confirmed')) return 'No peer was found using this code. Try again in a minute or request a new code.'
+  if (error.message.includes('cannot add itself')) return 'This is this node itself.'
   if (error.message.includes('already registered')) return 'already in your files'
   if (error.message.includes('not enabled')) return 'replication is switched off on this device'
   return error.message
@@ -549,6 +553,59 @@ You can remove single files afterwards and end the collaboration at any time.`
   })
 }
 
+// An invite code starts a collaboration with the node that handed it out,
+// which collaborates in return. Resolves with that node, or with nothing
+// when the user declines.
+async function accept (code) {
+  const question = `Accept this invite?
+
+This device will collaborate with the node that sent it: it replicates every file that node adds, now and later, without asking you again. That node does the same with your files.
+
+You can remove single files afterwards and end the collaboration at any time.`
+  if (!await ask(question, [['', 'Cancel'], ['ok', 'Accept']])) return ''
+
+  const [host] = await api('eduba/invite/accept', { arg: code, timeout: '120s' })
+  collaborators.add(host.ID)
+  return host.ID
+}
+
+// The envelope works once the node has said if it has an invite code. With
+// one it stands out, and the cross that withdraws the code shows up.
+function showInvite () {
+  const label = invite ? 'Copy invite code' : 'Create an invite code'
+  $('invite').title = label
+  $('invite').ariaLabel = label
+  $('invite').classList.toggle('quiet', !invite)
+  $('invite').disabled = false
+  $('withdraw').hidden = !invite
+}
+
+async function createInvite () {
+  const question = `Create an invite code?
+
+Whoever has the code can collaborate with this node, and this device then collaborates with them without asking you again: it replicates every file they add, now and later.
+
+One code serves everyone you pass it to, so pass it only to people you trust. You can withdraw it and end any collaboration at any time.`
+  if (!await ask(question, [['', 'Cancel'], ['ok', 'Create code']])) return
+
+  await change(async () => {
+    const [created] = await api('eduba/invite/new')
+    invite = created.Code
+  })
+  showInvite()
+}
+
+async function withdrawInvite () {
+  const question = 'Withdraw the invite code? No more nodes can join with it. The collaborations it started stay until you end them.'
+  if (!await ask(question, [['', 'Keep'], ['ok', 'Withdraw', true]])) return
+
+  await change(async () => {
+    await api('eduba/invite/rm')
+    invite = ''
+  })
+  showInvite()
+}
+
 // A node that is still found on the network comes back with the next search.
 async function forget (id) {
   await change(async () => {
@@ -656,10 +713,14 @@ function look (id) {
 
 async function findNodes () {
   try {
-    const [added, joined, left] = await Promise.all([api('eduba/peer/ls'), api('eduba/collab/ls'), api('eduba/block/ls')])
+    const [added, joined, left, [own]] = await Promise.all([
+      api('eduba/peer/ls'), api('eduba/collab/ls'), api('eduba/block/ls'), api('eduba/invite/show')
+    ])
     peers = new Set(added.map((peer) => peer.ID))
     collaborators = new Set(joined.map((peer) => peer.ID))
     blocked = new Set(left.map((entry) => entry.Cid))
+    invite = own.Code
+    showInvite()
     draw()
     for (const id of known()) look(id)
     await stream('eduba/nodes', (peer) => { if (!nodes.has(peer.ID)) look(peer.ID) })
@@ -785,15 +846,23 @@ $('add-link').onsubmit = async (e) => {
 $('peer').oninput = () => $('peer').setCustomValidity('')
 $('add-peer').onsubmit = async (e) => {
   e.preventDefault()
-  const id = $('peer').value.trim()
-  if (!id) return
+  const entry = $('peer').value.trim()
+  if (!entry) return
+  let id = entry
+  // an invite code can take a while, the button shows that it is being looked at
+  const button = e.target.querySelector('button')
+  button.disabled = true
   try {
-    await api('eduba/peer/add', { arg: id })
+    if (INVITE.test(entry)) id = await accept(entry)
+    else await api('eduba/peer/add', { arg: entry })
   } catch (error) {
     $('peer').setCustomValidity(explain(error))
     $('peer').reportValidity()
     return
+  } finally {
+    button.disabled = false
   }
+  if (!id) return
   // it is listed at once and opens to show its files as soon as they are read
   peers.add(id)
   opened.add(id)
@@ -829,6 +898,16 @@ $('alias').onblur = () => {
   // the value goes as JSON, which an empty alias needs
   change(() => api('config', [['arg', 'Eduba.Alias'], ['arg', JSON.stringify(alias)], ['json', true]]))
 }
+
+// The first click creates the code, every later one copies it. A browser
+// that takes a fresh click for its clipboard copies with the next one.
+$('invite').append(icon('invite'), icon('done'))
+$('invite').onclick = async () => {
+  if (!invite) await createInvite()
+  if (invite) copy($('invite'), invite).catch(() => {})
+}
+$('withdraw').append(icon('remove'))
+$('withdraw').onclick = withdrawInvite
 
 $('check').append(icon('refresh'))
 $('check').onclick = checkNow

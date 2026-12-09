@@ -44,6 +44,7 @@ From then on `ipfs add` in that repository gives `unixfs-v1-2025` CIDs. What was
 
 "This node" lists the files and folders that are registered on this node.
 The name of this node follows the heading. A click on it copies the peer ID of this node, and the pencil next to it sets `Eduba.Alias`.
+The envelope creates the invite code of this node with the first click, `ipfs eduba invite new`, and copies it with every later one. The cross next to it withdraws the code, `ipfs eduba invite rm`.
 A folder is added with its structure and counts as one entry.
 A browser leaves out empty folders and follows symbolic links, so a folder that has either gets another CID in the UI than with `ipfs add -r`.
 Files added in the UI are added with a pin, which `ipfs pin ondemand add --adopt` hands over to the checker. This node keeps them until more other nodes hold them than the target asks for.
@@ -62,6 +63,7 @@ An outlined icon is a copy that is still needed: fewer than `OnDemandPinning.Rep
 A dim outline is a copy the node does not know about: it has not asked the network yet, or got no answer.
 
 "Other nodes" lists the visible nodes that were found, and the nodes that were added by their peer ID, `ipfs eduba peer add`.
+The same field takes the invite code of another node, `ipfs eduba invite accept`.
 An added node stays listed, also while it cannot be reached, until its cross forgets it.
 A file of another node that is added from there is registered like any other, with `--from` set to that node.
 The two rings on a node start a collaboration, `ipfs eduba collab add`. Its cross then ends the collaboration first.

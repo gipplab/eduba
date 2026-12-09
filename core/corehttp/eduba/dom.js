@@ -18,6 +18,7 @@ const ICONS = {
   done: 'M3 8.5l3.5 3.5 6.5-7',
   remove: 'M4 4l8 8M12 4l-8 8',
   edit: 'M3 13h2.5l7-7-2.5-2.5-7 7zM9 5l2.5 2.5',
+  invite: 'M2.5 4h11v8.5h-11zM2.5 4.5l5.5 4.5 5.5-4.5',
   replicate: 'M3 5.5h4.5L10 8v5.5H3zM6 5.5v-3h4.5L13 5v5.5h-3',
   collaborate: 'M9.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0zM13.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z',
   refresh: 'M14.7 3.3v3.6h-3.6M13.2 9.9a5.4 5.4 0 1 1-1.27-5.62l2.77 2.62'
@@ -42,14 +43,16 @@ export function action (tag, name, label) {
   return node
 }
 
-// Makes a button copy a text and marks it as copied for a moment. How that
-// shows is up to the stylesheet.
+// Copies a text and marks the button as copied for a moment. How that shows
+// is up to the stylesheet.
+export async function copy (button, text) {
+  await navigator.clipboard.writeText(text)
+  button.classList.add('copied')
+  setTimeout(() => button.classList.remove('copied'), 1500)
+}
+
 export function copyOnClick (button, text) {
-  button.onclick = async () => {
-    await navigator.clipboard.writeText(text())
-    button.classList.add('copied')
-    setTimeout(() => button.classList.remove('copied'), 1500)
-  }
+  button.onclick = () => copy(button, text())
 }
 
 // Asks in a dialog. A choice is a value, a label and whether it is hard to undo.
