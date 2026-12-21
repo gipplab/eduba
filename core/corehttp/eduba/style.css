@@ -205,7 +205,6 @@ h2 { margin: 0 8px 0 0; color: var(--dim); text-transform: uppercase; }
 /* the name of this node and what changes it */
 .self { display: flex; align-items: center; min-width: 0; }
 .self .icon { padding: 5px 2px; }
-#alias { flex: 0 1 200px; min-width: 80px; padding: 2px 8px; background: var(--night); }
 
 /* The other nodes are set apart from this one on a panel in the colour of
    the header. The panel reaches a little past the column on both sides, so
@@ -237,13 +236,13 @@ body.dropping #drop { border-color: var(--gold); color: var(--ink); }
 #add-link svg { margin-right: 1px; vertical-align: -3px; }
 #link { flex: 1; min-width: 0; background: var(--night); }
 
-#ask, #naming { width: 420px; }
-#ask form, #naming form { padding: 20px; }
+#ask, .naming { width: 420px; }
+#ask form, .naming form { padding: 20px; }
 #question { margin-bottom: 18px; white-space: pre-line; }
-#naming label { display: block; margin-bottom: 8px; }
-#file-name { width: 100%; margin-bottom: 18px; background: var(--night); }
+.naming form { display: grid; gap: 8px; }
+.naming input { background: var(--night); }
 .choices { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-#naming .choices { flex-direction: row-reverse; justify-content: flex-start; }
+.naming .choices { flex-direction: row-reverse; justify-content: flex-start; margin-top: 10px; }
 .risky { border-color: var(--lost); color: var(--lost); }
 
 @media (max-width: 680px) {

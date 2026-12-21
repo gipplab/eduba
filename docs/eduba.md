@@ -106,6 +106,7 @@ After a restart the UI is at http://192.168.1.20:5001/eduba, and every device on
 
 "This node" lists the files and folders that are registered on this node.
 The name of this node follows the heading. A click on it copies the peer ID of this node, and the pencil next to it sets `Eduba.Alias`.
+A visible node without a name asks for one when the page opens, and again before it creates an invite code. "Later" leaves it without one.
 The envelope creates the invite code of this node with the first click, `ipfs eduba invite new`, and copies it with every later one. The cross next to it withdraws the code, `ipfs eduba invite rm`.
 A folder is added with its structure and counts as one entry.
 A browser leaves out empty folders and follows symbolic links, so a folder that has either gets another CID in the UI than with `ipfs add -r`.

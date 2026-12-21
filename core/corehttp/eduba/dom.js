@@ -89,15 +89,15 @@ export function ask (question, choices) {
   })
 }
 
-// A link says where a file is, not what it is called. Resolves with the name
-// the user gives it, which is empty when the dialog is dismissed.
-export function askName (suggested) {
-  const dialog = $('naming')
-  $('file-name').value = suggested
+// Asks for a name in a dialog with one field. Resolves with the name the user
+// gives, or with nothing when the dialog is dismissed.
+export function askName (dialog, suggested) {
+  const field = dialog.querySelector('input')
+  field.value = suggested
   dialog.returnValue = ''
   return new Promise((resolve) => {
-    dialog.onclose = () => resolve(dialog.returnValue && $('file-name').value.trim())
+    dialog.onclose = () => resolve(dialog.returnValue ? field.value.trim() : undefined)
     dialog.showModal()
-    $('file-name').select()
+    field.select()
   })
 }

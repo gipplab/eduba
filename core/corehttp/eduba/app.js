@@ -298,6 +298,17 @@ function showName () {
   $('name').textContent = self ? called(self) : alias
 }
 
+// Asks for the name of this node. Saving an empty one removes it.
+async function nameNode () {
+  $('later').textContent = alias ? 'Cancel' : 'Later'
+  const name = await askName($('node-naming'), alias)
+  if (name === undefined || name === alias) return
+  alias = name
+  showName()
+  // the value goes as JSON, which an empty alias needs
+  await change(() => api('config', [['arg', 'Eduba.Alias'], ['arg', JSON.stringify(alias)], ['json', true]]))
+}
+
 // Any node can give itself any name, so where nodes are told apart the end
 // of the peer ID stays in sight.
 function nodeName (id) {
@@ -628,6 +639,9 @@ function showInvite () {
 }
 
 async function createInvite () {
+  // whoever accepts the code lists this node by its name
+  if (!alias) await nameNode()
+
   const question = `Create an invite code?
 
 This device collaborates with everyone who accepts the code, without asking you again: it replicates every file they add, now and later. They replicate your files only if they start a collaboration themselves.
@@ -796,7 +810,10 @@ async function loadConfig () {
 
   if (!config.Experimental?.OnDemandPinningEnabled) {
     banner('This node is not set up for Eduba. Apply the "eduba" profile and restart it.')
+    return
   }
+  // nobody reads the name of an invisible node
+  if (config.Eduba?.Visible && !alias) nameNode()
 }
 
 // Peers, and whether others can reach this device.
@@ -888,7 +905,8 @@ $('add-link').onsubmit = async (e) => {
   }
   adding.close()
   $('link').value = ''
-  const name = await askName(link.name)
+  // a link says where a file is, not what it is called
+  const name = await askName($('file-naming'), link.name)
   if (name) addLink({ ...link, name })
 }
 
@@ -920,33 +938,10 @@ $('add-peer').onsubmit = async (e) => {
   look(id)
 }
 
-// The name turns into a field while it is edited. Leaving the field saves it.
-function editName (editing) {
-  $('name').hidden = editing
-  $('alias').hidden = !editing
-}
-
 copyOnClick($('name'), () => self)
 
 $('rename').append(icon('edit'))
-$('rename').onclick = () => {
-  $('alias').value = alias
-  editName(true)
-  $('alias').select()
-}
-$('alias').onkeydown = (e) => {
-  if (e.key === 'Escape') $('alias').value = alias
-  if (e.key === 'Escape' || e.key === 'Enter') $('alias').blur()
-}
-$('alias').onblur = () => {
-  editName(false)
-  const name = $('alias').value.trim()
-  if (name === alias) return
-  alias = name
-  showName()
-  // the value goes as JSON, which an empty alias needs
-  change(() => api('config', [['arg', 'Eduba.Alias'], ['arg', JSON.stringify(alias)], ['json', true]]))
-}
+$('rename').onclick = nameNode
 
 // The first click creates the code, every later one copies it. A browser
 // that takes a fresh click for its clipboard copies with the next one.

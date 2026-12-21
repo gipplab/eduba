@@ -1316,6 +1316,8 @@ The name that other nodes show for this node, in place of its peer ID alone. It 
 
 A node picks its alias itself and nothing keeps two nodes from picking the same one, so the peer ID is what identifies a node. The alias is cut to 64 characters.
 
+The Eduba UI asks for an alias when it opens on a visible node that has none. The question can be put off, and a node works the same without one.
+
 Default: empty
 
 Type: `string`
