@@ -209,7 +209,7 @@ $ ipfs eduba collab ls
 - A file it no longer lists is let go here too, but not at once. A list can get shorter by mistake, and a node that leaves may empty its list on the way out. The file stays for 72 hours, [`Eduba.DropDelay`](config.md#edubadropdelay), and goes when the list still lacks it after that. Listed again, it stays. `ipfs eduba unlisted` shows what is waiting, and the UI marks such a file as "released soon".
 - Files that the collaborator took from third nodes are left out. Trusting a node does not extend to the nodes it trusts, unless you say so for that node, see [below](#trusting-a-collaborator).
 - A file that is registered here already stays as it is, under the name it has here. It does not count as taken from the collaborator, so it stays when the collaborator drops it and when the collaboration ends. The same holds for a file taken from the collaborator once you add it here yourself.
-- A node that cannot be reached keeps its place, and its files stay registered. That is the case collaboration is there for.
+- A node that cannot be reached keeps its place, and its files stay registered. That is the case collaboration is there for. A slow one holds up only its own files.
 
 A single file is kept out with `ipfs eduba block add <CID>`, which also removes it here. `ipfs eduba block rm` lets it in again.
 

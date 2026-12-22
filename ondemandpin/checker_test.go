@@ -205,6 +205,11 @@ func (m *mockPins) isPinned(c cid.Cid) bool {
 	return ok
 }
 
+func (c *Checker) checkAll(ctx context.Context) {
+	c.startDue(ctx)
+	c.checks.Wait()
+}
+
 func newTestChecker(t *testing.T) (*Checker, *Store, *mockRouting, *mockPins, *fakeClock, *mockProvider) {
 	t.Helper()
 	store := NewStore(dssync.MutexWrap(datastore.NewMapDatastore()))

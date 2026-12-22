@@ -20,7 +20,6 @@ import (
 	peer "github.com/libp2p/go-libp2p/core/peer"
 	routing "github.com/libp2p/go-libp2p/core/routing"
 	mh "github.com/multiformats/go-multihash"
-	"golang.org/x/sync/errgroup"
 )
 
 var log = logging.Logger("ondemandpin")
@@ -35,7 +34,7 @@ const OnDemandPinName = "kubo:on-demand"
 const CheckTimeout = 5 * time.Minute
 
 const (
-	checkParallelism      = 8
+	lookupParallelism     = 8
 	stableCheckMultiplier = 2
 	rankedLookupLimit     = 64
 )
@@ -102,6 +101,12 @@ type Checker struct {
 	urgentMu sync.Mutex
 	urgent   []cid.Cid
 	wakeCh   chan struct{}
+
+	checks   sync.WaitGroup
+	lookups  chan struct{} // holds an entry for each check that looks up providers
+	lanesMu  sync.Mutex
+	lanes    map[lane]*laneState
+	checking map[cid.Cid]bool // under check, and whether to check again afterwards
 }
 
 func NewChecker(
@@ -135,6 +140,9 @@ func NewChecker(
 		sizes:     make(map[cid.Cid]uint64),
 		downloads: make(map[cid.Cid]*download),
 		wakeCh:    make(chan struct{}, 1),
+		lookups:   make(chan struct{}, lookupParallelism),
+		lanes:     make(map[lane]*laneState),
+		checking:  make(map[cid.Cid]bool),
 	}
 	c.graceJitter = c.defaultGraceJitter
 	return c
@@ -163,6 +171,7 @@ func (c *Checker) Enqueue(ci cid.Cid) {
 func (c *Checker) Run(ctx context.Context) {
 	log.Info("on-demand pin checker started")
 	defer log.Info("on-demand pin checker stopped")
+	defer c.checks.Wait()
 
 	if c.unpinGracePeriod < amino.DefaultProvideValidity {
 		log.Warnw("UnpinGracePeriod is shorter than the DHT provider record validity; provider counts may include dead peers and this node may unpin the last live copy",
@@ -177,58 +186,11 @@ func (c *Checker) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-c.wakeCh:
-			c.drainUrgent(ctx)
+			c.startUrgent(ctx)
 		case <-ticker.C:
-			c.drainUrgent(ctx)
-			c.checkAll(ctx)
+			c.startDue(ctx)
 		}
 	}
-}
-
-func (c *Checker) drainUrgent(ctx context.Context) {
-	c.urgentMu.Lock()
-	batch := c.urgent
-	c.urgent = nil
-	c.urgentMu.Unlock()
-
-	for _, ci := range batch {
-		if ctx.Err() != nil {
-			return
-		}
-		rec, err := c.store.Get(ctx, ci)
-		if err != nil {
-			log.Debugw("CID not in store, skipping", "cid", ci, "error", err)
-			continue
-		}
-		c.checkRecord(ctx, rec, true)
-	}
-	if len(batch) > 0 {
-		c.trim(ctx)
-	}
-}
-
-func (c *Checker) checkAll(ctx context.Context) {
-	records, err := c.store.List(ctx)
-	if err != nil {
-		log.Errorw("failed to list on-demand pins", "error", err)
-		return
-	}
-
-	log.Infow("starting check cycle", "records", len(records))
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(checkParallelism)
-	for i := range records {
-		if !records[i].NextCheckAt.IsZero() && c.now().Before(records[i].NextCheckAt) {
-			continue
-		}
-		rec := records[i]
-		g.Go(func() error {
-			c.checkRecord(gctx, &rec, false)
-			return nil
-		})
-	}
-	_ = g.Wait()
-	c.trim(ctx)
 }
 
 // checkRecord pins below min, starts grace above max, clears grace in the deadband.
@@ -244,8 +206,17 @@ func (c *Checker) checkRecord(ctx context.Context, rec *Record, immediate bool) 
 
 	defer c.finish(rec.Cid)
 
+	select {
+	case c.lookups <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
 	lookupCtx, cancel := context.WithTimeout(ctx, CheckTimeout)
-	defer cancel()
+	endLookup := sync.OnceFunc(func() {
+		cancel()
+		<-c.lookups
+	})
+	defer endLookup()
 
 	own, err := c.pins.PinOwnership(lookupCtx, rec.Cid, OnDemandPinName)
 	if err != nil {
@@ -273,7 +244,7 @@ func (c *Checker) checkRecord(ctx context.Context, rec *Record, immediate bool) 
 	rec.CloserProviders = unpinRank(c.selfID, providers, rec.Cid)
 	switch {
 	case count < c.replicationMin:
-		if err := c.handleUnderReplicated(ctx, lookupCtx, rec, count, own); err != nil {
+		if err := c.handleUnderReplicated(ctx, lookupCtx, endLookup, rec, count, own); err != nil {
 			c.recordFailure(ctx, rec, err)
 			return
 		}
@@ -290,7 +261,7 @@ func (c *Checker) checkRecord(ctx context.Context, rec *Record, immediate bool) 
 	c.finishOK(ctx, rec, rec.LastResult)
 }
 
-func (c *Checker) handleUnderReplicated(runCtx, lookupCtx context.Context, rec *Record, count int, own PinOwnership) error {
+func (c *Checker) handleUnderReplicated(runCtx, lookupCtx context.Context, endLookup func(), rec *Record, count int, own PinOwnership) error {
 	if own.HasOnDemandPin {
 		rec.LastAboveTarget = time.Time{}
 		rec.UnpinAt = time.Time{}
@@ -319,6 +290,7 @@ func (c *Checker) handleUnderReplicated(runCtx, lookupCtx context.Context, rec *
 		return nil
 	}
 
+	endLookup() // a fetch may take long
 	err = c.fetch(runCtx, rec)
 	if errors.Is(err, errNoRoom) {
 		log.Warnw("not pinned: no room below the storage limit", "cid", rec.Cid)

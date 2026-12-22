@@ -137,6 +137,23 @@ func TestPinOnDemand(t *testing.T) {
 		}, time.Minute, 500*time.Millisecond)
 	})
 
+	t.Run("a stuck fetch does not hold up other content", func(t *testing.T) {
+		t.Parallel()
+		nodes := harness.NewT(t).NewNodes(2).Init()
+		source, node := nodes[0], nodes[1]
+		node.UpdateConfig(enable)
+		nodes.StartDaemons().Connect()
+		defer nodes.StopDaemons()
+
+		stuck, _, _ := onDemandStuckFetch(t, source, node)
+		other := source.IPFSAddStr("other content")
+		node.IPFS("pin", "ondemand", "add", other)
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Contains(ct, onDemandPins(node), other)
+		}, time.Minute, 500*time.Millisecond)
+		assert.NotContains(t, onDemandRecord(node, stuck), "LastResult", "the fetch is still under way")
+	})
+
 	t.Run("a live count ends at --num-providers", func(t *testing.T) {
 		t.Parallel()
 		nodes := harness.NewT(t).NewNodes(3).Init()
