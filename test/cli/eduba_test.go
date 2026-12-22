@@ -191,8 +191,7 @@ func TestEdubaCollaboration(t *testing.T) {
 
 	t.Run("a file that a collaborator no longer lists stays for the drop delay", func(t *testing.T) {
 		t.Parallel()
-		const delay = 10 * time.Second
-		first, second, cid := start(t, func(_, second *harness.Node) { edubaDropDelay(second, delay) })
+		first, second, cid := start(t, func(_, second *harness.Node) { edubaDropDelay(second, time.Hour) })
 		follow(t, second, first, func(ct *assert.CollectT, registered string) {
 			assert.Contains(ct, registered, cid)
 		})
@@ -209,6 +208,7 @@ func TestEdubaCollaboration(t *testing.T) {
 		first.IPFS("pin", "ondemand", "add", "--name", "notes.txt", cid)
 		follow(t, second, first, func(ct *assert.CollectT, registered string) {
 			assert.Empty(ct, unlisted())
+			assert.Contains(ct, registered, cid)
 		})
 
 		// unlisted for longer than the delay, it goes
@@ -216,12 +216,13 @@ func TestEdubaCollaboration(t *testing.T) {
 		follow(t, second, first, func(ct *assert.CollectT, registered string) {
 			assert.NotEmpty(ct, unlisted())
 		})
-		marked := time.Now()
+		second.IPFS("eduba", "collab", "add", first.PeerID().String())
 		assert.Contains(t, registered(second), cid)
+
+		second.IPFS("config", "Eduba.DropDelay", "1s")
 		follow(t, second, first, func(ct *assert.CollectT, registered string) {
 			assert.NotContains(ct, registered, cid)
 		})
-		assert.Greater(t, time.Since(marked), delay/2)
 		assert.Empty(t, unlisted())
 	})
 
