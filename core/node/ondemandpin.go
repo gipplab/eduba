@@ -32,14 +32,26 @@ type kuboPinService struct {
 	bs     blockstore.GCBlockstore
 }
 
+// Pin fetches the DAG before it takes the pin lock. A garbage collection waits
+// for that lock, and every upload for the collection. What a collection takes
+// during the fetch is fetched again with the lock held.
 func (s *kuboPinService) Pin(ctx context.Context, c cid.Cid, name string, report func(seen uint64)) error {
-	defer s.bs.PinLock(ctx).Unlock(ctx)
-
 	node, err := s.fetchRoot(ctx, c)
 	if err != nil {
 		return err
 	}
-	if err := s.pinDAG(ctx, node, name, report); err != nil {
+	err = whileProgressing(ctx, report, func(ctx context.Context) error {
+		return merkledag.FetchGraph(ctx, c, s.dag)
+	})
+	if err != nil {
+		return err
+	}
+
+	defer s.bs.PinLock(ctx).Unlock(ctx)
+	err = whileProgressing(ctx, func(uint64) {}, func(ctx context.Context) error {
+		return s.pinner.Pin(ctx, node, true, name)
+	})
+	if err != nil {
 		return err
 	}
 	return s.pinner.Flush(ctx)
@@ -51,16 +63,15 @@ func (s *kuboPinService) fetchRoot(ctx context.Context, c cid.Cid) (format.Node,
 	return s.dag.Get(ctx, c)
 }
 
-// pinDAG recursively pins the DAG rooted at node.
-// A background goroutine reports the block-fetching progress and cancels the operation if no new blocks arrive within pinIdleTimeout.
-func (s *kuboPinService) pinDAG(ctx context.Context, node format.Node, name string, report func(seen uint64)) error {
+// whileProgressing runs walk, which goes through a DAG. It reports the bytes
+// seen, and cancels walk when no new blocks arrive within pinIdleTimeout.
+func whileProgressing(ctx context.Context, report func(seen uint64), walk func(context.Context) error) error {
 	tracker := new(merkledag.ProgressTracker)
-	trackerCtx := tracker.DeriveContext(ctx)
-	pinCtx, cancel := context.WithCancel(trackerCtx)
+	ctx, cancel := context.WithCancel(tracker.DeriveContext(ctx))
 	defer cancel()
 
-	go watchPinProgress(pinCtx, cancel, tracker, report)
-	err := s.pinner.Pin(pinCtx, node, true, name)
+	go watchPinProgress(ctx, cancel, tracker, report)
+	err := walk(ctx)
 	report(tracker.ProgressStat().Bytes)
 	return err
 }

@@ -108,23 +108,33 @@ func TestPinOnDemand(t *testing.T) {
 		nodes.StartDaemons().Connect()
 		defer nodes.StopDaemons()
 
-		// the fetch waits for a block that the source lacks at first
-		cid := source.IPFSAdd(bytes.NewReader(random.Bytes(1<<20)), "--pin=false", "--raw-leaves", "--chunker=size-262144")
-		leaves := strings.Fields(source.IPFS("refs", cid).Stdout.String())
-		lacking := leaves[len(leaves)-1]
-		block := source.IPFS("block", "get", lacking).Stdout.String()
-		source.IPFS("block", "rm", lacking)
-
-		node.IPFS("pin", "ondemand", "add", cid)
-		require.EventuallyWithT(t, func(ct *assert.CollectT) {
-			assert.Equal(ct, 0, node.RunIPFS("block", "stat", "--offline", leaves[0]).ExitCode())
-		}, time.Minute, 500*time.Millisecond)
+		cid, _, complete := onDemandStuckFetch(t, source, node)
 		node.IPFS("pin", "ondemand", "rm", cid)
 
-		require.Equal(t, lacking, source.PipeStrToIPFS(block, "block", "put").Stdout.Trimmed())
+		complete()
 		assert.Never(t, func() bool {
 			return strings.Contains(node.RunIPFS("pin", "ls", "--type=recursive").Stdout.String(), cid)
 		}, 5*time.Second, 500*time.Millisecond)
+	})
+
+	t.Run("garbage collection and uploads do not wait for a fetch", func(t *testing.T) {
+		t.Parallel()
+		nodes := harness.NewT(t).NewNodes(2).Init()
+		source, node := nodes[0], nodes[1]
+		node.UpdateConfig(enable)
+		nodes.StartDaemons().Connect()
+		defer nodes.StopDaemons()
+
+		cid, fetched, complete := onDemandStuckFetch(t, source, node)
+		node.IPFS("repo", "gc")
+		node.IPFSAddStr("an upload")
+		assert.NotContains(t, onDemandRecord(node, cid), "LastResult", "the fetch is still under way")
+		assert.Equal(t, 0, node.RunIPFS("block", "stat", "--offline", fetched).ExitCode(), "the collection leaves what was fetched")
+
+		complete()
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Contains(ct, onDemandPins(node), cid)
+		}, time.Minute, 500*time.Millisecond)
 	})
 
 	t.Run("a live count ends at --num-providers", func(t *testing.T) {
@@ -359,6 +369,24 @@ func TestPinOnDemandThreshold(t *testing.T) {
 
 func onDemandPins(node *harness.Node) string {
 	return node.IPFS("pin", "ls", "--type=recursive", "--name", "kubo:on-demand").Stdout.String()
+}
+
+// onDemandStuckFetch lets node fetch content of which source lacks a block. It
+// returns when another block has arrived, and complete hands in the last one.
+func onDemandStuckFetch(t *testing.T, source, node *harness.Node) (cid, fetched string, complete func()) {
+	cid = source.IPFSAdd(bytes.NewReader(random.Bytes(1<<20)), "--pin=false", "--raw-leaves", "--chunker=size-262144")
+	leaves := strings.Fields(source.IPFS("refs", cid).Stdout.String())
+	fetched, lacking := leaves[0], leaves[len(leaves)-1]
+	block := source.IPFS("block", "get", lacking).Stdout.String()
+	source.IPFS("block", "rm", lacking)
+
+	node.IPFS("pin", "ondemand", "add", cid)
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		assert.Equal(ct, 0, node.RunIPFS("block", "stat", "--offline", fetched).ExitCode())
+	}, time.Minute, 500*time.Millisecond)
+	return cid, fetched, func() {
+		require.Equal(t, lacking, source.PipeStrToIPFS(block, "block", "put").Stdout.Trimmed())
+	}
 }
 
 func onDemandRecord(node *harness.Node, cid string) string {

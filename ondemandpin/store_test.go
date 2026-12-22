@@ -180,8 +180,8 @@ func TestUpdateIfChangedSkipsIdenticalWrites(t *testing.T) {
 func TestStoreUndecided(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
-	fresh, failed, decided := testCID(t, "fresh"), testCID(t, "failed"), testCID(t, "decided")
-	for _, c := range []cid.Cid{fresh, failed, decided} {
+	fresh, failed, decided, fetching := testCID(t, "fresh"), testCID(t, "failed"), testCID(t, "decided"), testCID(t, "fetching")
+	for _, c := range []cid.Cid{fresh, failed, decided, fetching} {
 		require.NoError(t, s.Add(ctx, c))
 	}
 
@@ -190,12 +190,21 @@ func TestStoreUndecided(t *testing.T) {
 	rec.LastCheckedAt, rec.FailureCount = s.now(), 1
 	require.NoError(t, s.Update(ctx, rec))
 
-	rec, err = s.Get(ctx, decided)
+	for _, c := range []cid.Cid{decided, fetching} {
+		rec, err = s.Get(ctx, c)
+		require.NoError(t, err)
+		rec.LastCheckedAt, rec.LastResult = s.now(), "deadband"
+		require.NoError(t, s.Update(ctx, rec))
+	}
+	stop, err := s.OnRemove(ctx, fetching, func() {})
 	require.NoError(t, err)
-	rec.LastCheckedAt, rec.LastResult = s.now(), "deadband"
-	require.NoError(t, s.Update(ctx, rec))
 
 	undecided, err := s.Undecided(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []cid.Cid{fresh, failed, fetching}, undecided)
+
+	stop()
+	undecided, err = s.Undecided(ctx)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []cid.Cid{fresh, failed}, undecided)
 }

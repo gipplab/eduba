@@ -339,26 +339,25 @@ func (c *Checker) handleUnderReplicated(runCtx, lookupCtx context.Context, rec *
 
 // fetch pins the content of rec, for as long as it stays registered and fits.
 func (c *Checker) fetch(ctx context.Context, rec *Record) error {
-	pinCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	stop, err := c.store.OnRemove(ctx, rec.Cid, func() { cancel(ErrNotRegistered) })
-	if err != nil {
-		return err
-	}
-	defer stop()
-
 	d, err := c.admit(ctx, rec)
 	if err != nil {
 		return err
 	}
 	defer c.finish(d)
 
+	pinCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	stop, err := c.store.OnRemove(ctx, rec.Cid, func() { cancel(ErrNotRegistered) })
+	if err != nil {
+		return err
+	}
 	err = c.pins.Pin(pinCtx, rec.Cid, OnDemandPinName, func(seen uint64) {
 		d.seen.Store(seen)
 		if seen > d.total && c.shortBy(ctx, 0) > 0 {
 			cancel(errNoRoom)
 		}
 	})
+	stop()
 	cause := context.Cause(pinCtx)
 	switch {
 	case errors.Is(cause, errNoRoom):

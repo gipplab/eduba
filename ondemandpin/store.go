@@ -45,7 +45,7 @@ type Store struct {
 	mu  sync.RWMutex
 	now func() time.Time
 
-	onRemove map[cid.Cid]func()
+	onRemove map[cid.Cid]func() // for content that is being fetched
 }
 
 func NewStore(ds datastore.Batching) *Store {
@@ -114,8 +114,8 @@ func (s *Store) Remove(ctx context.Context, c cid.Cid) error {
 	return s.ds.Sync(ctx, key)
 }
 
-// OnRemove has fn called when c is removed, until stop is called. It keeps
-// one function per CID.
+// OnRemove has fn called when c is removed, until stop is called. It is for
+// content that is being fetched, and keeps one function per CID.
 func (s *Store) OnRemove(ctx context.Context, c cid.Cid, fn func()) (stop func(), err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -171,16 +171,19 @@ func (s *Store) List(ctx context.Context) ([]Record, error) {
 }
 
 // Undecided returns the registered CIDs that the checker has not decided on:
-// it has yet to check them, or its last check failed. Their content may be on
-// this node without a pin, as after "ipfs add --pin=false".
+// it has yet to check them, its last check failed, or it is fetching them.
+// Their content may be on this node without a pin, as after
+// "ipfs add --pin=false".
 func (s *Store) Undecided(ctx context.Context) ([]cid.Cid, error) {
 	records, err := s.List(ctx)
 	if err != nil {
 		return nil, err
 	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	var undecided []cid.Cid
 	for _, rec := range records {
-		if rec.LastCheckedAt.IsZero() || rec.FailureCount > 0 {
+		if rec.LastCheckedAt.IsZero() || rec.FailureCount > 0 || s.onRemove[rec.Cid] != nil {
 			undecided = append(undecided, rec.Cid)
 		}
 	}
