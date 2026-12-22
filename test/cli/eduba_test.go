@@ -254,6 +254,31 @@ func TestEdubaCollaboration(t *testing.T) {
 		assert.Contains(t, registered(second), cid)
 	})
 
+	t.Run("a file of a collaborator becomes the node's own when it is added here", func(t *testing.T) {
+		t.Parallel()
+		const delay = 5 * time.Second
+		first, second, cid := start(t, func(_, second *harness.Node) { edubaDropDelay(second, delay) })
+		unlisted := func() string { return second.RunIPFS("eduba", "unlisted").Stdout.Trimmed() }
+		follow(t, second, first, func(ct *assert.CollectT, registered string) {
+			assert.Contains(ct, registered, cid)
+		})
+		first.IPFS("pin", "ondemand", "rm", cid)
+		follow(t, second, first, func(ct *assert.CollectT, registered string) {
+			assert.NotEmpty(ct, unlisted())
+		})
+
+		// as the UI adds a file
+		require.Equal(t, cid, second.IPFSAddStr("replicated in "+t.Name()))
+		second.IPFS("pin", "ondemand", "add", "--name", "own.txt", "--adopt", cid)
+		assert.Empty(t, unlisted())
+
+		time.Sleep(delay)
+		second.IPFS("eduba", "collab", "add", first.PeerID().String())
+		assert.Contains(t, registered(second), cid)
+		assert.Contains(t, registered(second), `name="own.txt"`)
+		assert.NotContains(t, registered(second), "from=")
+	})
+
 	t.Run("a blocked file stays out until it is unblocked", func(t *testing.T) {
 		t.Parallel()
 		first, second, cid := start(t, nil)

@@ -65,6 +65,9 @@ until the checker has decided on it. A garbage collection that runs during
 'ipfs add --pin=false' still removes blocks of the content. To be safe, add
 with a pin and register with --adopt: the pin goes over to the checker, which
 keeps the content for as long as it is needed.
+
+A CID that was taken from another node becomes this node's own when it is
+registered again without --from.
 `,
 	},
 	Arguments: []cmds.Argument{

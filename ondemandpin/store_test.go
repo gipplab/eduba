@@ -75,6 +75,30 @@ func TestStoreAddPassedOn(t *testing.T) {
 }
 
 // Get on a CID that was never registered returns ErrNotRegistered.
+func TestStoreAddMakesTakenContentOwn(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	c := testCID(t, "taken")
+	from, origin := test.RandPeerIDFatal(t), test.RandPeerIDFatal(t)
+
+	require.NoError(t, s.AddPassedOn(ctx, c, "theirs.txt", from, origin))
+	assert.ErrorIs(t, s.AddFrom(ctx, c, "", origin), ErrAlreadyRegistered)
+	checked := mustGet(t, s, c)
+
+	require.NoError(t, s.AddFrom(ctx, c, "mine.txt", ""))
+	assert.ErrorIs(t, s.Add(ctx, c), ErrAlreadyRegistered)
+
+	// a check that began before does not undo it
+	checked.LastResult = "pinned"
+	require.NoError(t, s.UpdateIfChanged(ctx, checked))
+
+	rec := mustGet(t, s, c)
+	assert.Equal(t, "mine.txt", rec.Name)
+	assert.Empty(t, rec.From)
+	assert.Empty(t, rec.Origin)
+	assert.Equal(t, "pinned", rec.LastResult)
+}
+
 func TestStoreGetNotRegistered(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)

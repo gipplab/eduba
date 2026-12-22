@@ -307,7 +307,7 @@ func (c *Collaborators) Unlisted(ctx context.Context) ([]UnlistedFile, error) {
 	delay := c.dropDelay()
 	var waiting []UnlistedFile
 	for _, rec := range records {
-		if first, marked := since[rec.Cid]; marked {
+		if first, marked := since[rec.Cid]; marked && rec.From != "" {
 			waiting = append(waiting, UnlistedFile{Cid: rec.Cid, From: rec.From, DropAt: first.Add(delay)})
 		}
 	}

@@ -2,6 +2,7 @@ package ondemandpin
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -65,28 +66,31 @@ func (s *Store) AddFrom(ctx context.Context, c cid.Cid, name string, from peer.I
 }
 
 // AddPassedOn is like AddFrom for a CID that from had taken from origin.
-// Without an origin the CID is one that from added itself.
+// Without an origin the CID is one that from added itself. A CID that was taken
+// from another node becomes the node's own when it is added without from.
 func (s *Store) AddPassedOn(ctx context.Context, c cid.Cid, name string, from, origin peer.ID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	key := dsKey(c)
-
-	if has, err := s.ds.Has(ctx, key); err != nil {
-		return fmt.Errorf("checking existing record: %w", err)
-	} else if has {
+	rec, err := s.get(ctx, key)
+	switch {
+	case errors.Is(err, datastore.ErrNotFound):
+		rec = &Record{
+			Cid:       c,
+			Name:      name,
+			From:      from,
+			Origin:    origin,
+			CreatedAt: s.now(),
+		}
+	case err != nil:
+		return err
+	case from == "" && rec.From != "":
+		rec.Name, rec.From, rec.Origin = cmp.Or(name, rec.Name), "", ""
+	default:
 		return fmt.Errorf("%s: %w", c, ErrAlreadyRegistered)
 	}
-
-	rec := Record{
-		Cid:       c,
-		Name:      name,
-		From:      from,
-		Origin:    origin,
-		CreatedAt: s.now(),
-	}
-
-	return s.put(ctx, key, &rec)
+	return s.put(ctx, key, rec)
 }
 
 func (s *Store) Remove(ctx context.Context, c cid.Cid) error {
@@ -197,7 +201,9 @@ func (s *Store) Update(ctx context.Context, rec *Record) error {
 	return s.put(ctx, key, rec)
 }
 
-// UpdateIfChanged is like Update but skips the write when the record is unchanged.
+// UpdateIfChanged stores the results of a check, and skips the write when the
+// record is unchanged. Name, From and Origin stay as stored, since they may
+// have changed during the check.
 func (s *Store) UpdateIfChanged(ctx context.Context, rec *Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -210,6 +216,11 @@ func (s *Store) UpdateIfChanged(ctx context.Context, rec *Record) error {
 	if err != nil {
 		return fmt.Errorf("getting record: %w", err)
 	}
+	var stored Record
+	if err := json.Unmarshal(old, &stored); err != nil {
+		return fmt.Errorf("unmarshaling record: %w", err)
+	}
+	rec.Name, rec.From, rec.Origin = stored.Name, stored.From, stored.Origin
 	val, err := json.Marshal(rec)
 	if err != nil {
 		return fmt.Errorf("marshaling record: %w", err)
