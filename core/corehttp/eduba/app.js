@@ -1,5 +1,5 @@
 import { api, stream, upload } from './api.js'
-import { $, el, icon, action, copy, copyOnClick, ask, askName } from './dom.js'
+import { $, el, icon, action, copier, copy, copyOnClick, ask, askName } from './dom.js'
 import { gatewayURL, parseLink, shareLink } from './links.js'
 
 const LIVE_TTL = 2 * 60 * 1000
@@ -88,24 +88,23 @@ function size (n) {
   return `${n < 10 && i > 0 ? n.toFixed(1) : Math.round(n)} ${units[i]}`
 }
 
-// A file opens under its name, a folder as the list of what it holds.
-function openLink (path, name, folder) {
-  const open = action('a', 'open', 'Open')
+// A file opens under its name, through the gateway of the node.
+function openLink (path, name) {
+  const open = el('a')
   const encoded = path.split('/').map(encodeURIComponent).join('/')
-  open.href = `${gateway}${encoded}${folder ? '/' : `?filename=${encodeURIComponent(name)}`}`
+  open.href = `${gateway}${encoded}?filename=${encodeURIComponent(name)}`
   open.target = '_blank'
   open.rel = 'noopener'
+  open.append(icon('file'), name)
   return open
 }
 
 // What every entry offers, a file or a folder, wherever it is listed.
-function links (path, name, folder) {
+function links (path, cid) {
   const actions = el('td', 'actions')
-  if (gateway) actions.append(openLink(path, name, folder))
-  const copy = action('button', 'link', 'Copy link')
-  copy.append(icon('done'))
-  copyOnClick(copy, () => shareLink(shareGateway, path))
-  actions.append(copy)
+  const print = copier('cid', 'Copy CID', () => cid)
+  print.title += ` ${cid}`
+  actions.append(print, copier('link', 'Copy link', () => shareLink(shareGateway, path)))
   return actions
 }
 
@@ -221,11 +220,13 @@ function opener (kind, label, key, onClick) {
   return button
 }
 
-// folder is the path to expand, empty for a file
-function nameCell (name, folder, depth) {
+// A click on the name opens the entry: a folder in place, a file in the
+// browser, if the gateway is in reach.
+function nameCell (path, name, folder, depth) {
   const td = el('td', 'name')
   td.style.setProperty('--depth', depth)
-  if (folder) td.append(opener('folder', name, folder, toggle))
+  if (folder) td.append(opener('folder', name, path, toggle))
+  else if (gateway) td.append(openLink(path, name))
   else td.append(icon('file'), name)
   return td
 }
@@ -255,13 +256,13 @@ function row (file) {
   const count = el('td')
   count.append(copies(view))
 
-  const actions = links(path, view.name, folder)
-  const remove = action('button', 'remove', 'Remove')
+  const actions = links(path, file.Cid)
+  const remove = action('remove', 'Remove')
   remove.classList.add('quiet')
   remove.onclick = () => removeFile(file, view)
   actions.append(remove)
 
-  tr.append(nameCell(view.name, folder && path, 0), sourceCell(file), count, actions)
+  tr.append(nameCell(path, view.name, folder, 0), sourceCell(file), count, actions)
   return folder && opened.has(path) ? [tr, ...inside(path, 1)] : [tr]
 }
 
@@ -276,8 +277,8 @@ function inside (path, depth) {
     const child = `${path}/${entry.Name}`
     const folder = entry.Type === 1
     const tr = el('tr', 'inside')
-    const actions = links(child, entry.Name, folder)
-    tr.append(nameCell(entry.Name, folder && child, depth), el('td', 'note', folder ? '' : size(entry.Size)), actions)
+    const note = el('td', 'note', folder ? '' : size(entry.Size))
+    tr.append(nameCell(child, entry.Name, folder, depth), note, links(child, entry.Hash))
     rows.push(tr)
     if (folder && opened.has(child)) rows.push(...inside(child, depth + 1))
   }
@@ -344,17 +345,17 @@ function nodeRow (id) {
   // after that.
   const actions = el('td', 'actions')
   if (joined) {
-    const trust = action('button', 'trust', further ? 'Stop replicating data this node holds from others' : 'Replicate data this node holds from others too')
+    const trust = action('trust', further ? 'Stop replicating data this node holds from others' : 'Replicate data this node holds from others too')
     trust.ariaPressed = further
     trust.onclick = () => (further ? untrust(id) : entrust(id))
     actions.append(trust)
   } else {
-    const join = action('button', 'collaborate', 'Collaborate')
+    const join = action('collaborate', 'Collaborate')
     join.onclick = () => collaborate(id)
     actions.append(join)
   }
   if (joined || peers.has(id)) {
-    const drop = action('button', 'remove', joined ? 'End collaboration' : 'Forget')
+    const drop = action('remove', joined ? 'End collaboration' : 'Forget')
     drop.classList.add('quiet')
     drop.onclick = () => (joined ? leave(id) : forget(id))
     actions.append(drop)
@@ -379,14 +380,14 @@ function offered (id, file) {
   else if (left) note = 'removed by you'
   else if (file.From) note = `from ${nodeName(file.From)}`
 
-  const actions = links(path, name, folder)
+  const actions = links(path, file.Cid)
   if (!own) {
-    const take = action('button', 'replicate', left ? 'Take on again' : 'Add to your files')
+    const take = action('replicate', left ? 'Take on again' : 'Add to your files')
     take.onclick = () => takeOn(id, file)
     actions.append(take)
   }
 
-  tr.append(nameCell(name, folder && path, 1), el('td', 'note', note), actions)
+  tr.append(nameCell(path, name, folder, 1), el('td', 'note', note), actions)
   return folder && opened.has(path) ? [tr, ...inside(path, 2)] : [tr]
 }
 

@@ -13,7 +13,7 @@ const ICONS = {
   file: 'M4 2.5h5l3 3v8h-8zM9 2.5v3h3',
   folder: 'M2.5 4h4l1.5 1.5h5.5v7h-11z',
   node: 'M2.5 7.5L8 3l5.5 4.5M4 6.5v6.5h8v-6.5',
-  open: 'M6.5 3.5h-3v9h9v-3M9.5 2.5h4v4M13.5 2.5l-6 6',
+  cid: 'M2.5 10.5V8a5.5 5.5 0 0 1 8.25-4.76M13.2 6.1a5.5 5.5 0 0 1 .3 1.9c0 1.2-.1 2.2-.4 3.2M4.6 13.2c.45-1.5.65-3.2.65-5.2a2.75 2.75 0 0 1 5.5 0c0 1.3-.1 2.4-.35 3.5M8 8c0 2.2-.3 4-.9 5.6',
   link: 'M6.5 9.5l3-3M7.5 4.5l1-1a2.5 2.5 0 0 1 3.5 3.5l-1 1M8.5 11.5l-1 1a2.5 2.5 0 0 1-3.5-3.5l1-1',
   done: 'M3 8.5l3.5 3.5 6.5-7',
   remove: 'M4 4l8 8M12 4l-8 8',
@@ -34,14 +34,14 @@ export function icon (name) {
   return svg
 }
 
-// A link or a button that shows only an icon.
-export function action (tag, name, label) {
-  const node = el(tag, 'icon')
-  if (tag === 'button') node.type = 'button'
-  node.title = label
-  node.ariaLabel = label
-  node.append(icon(name))
-  return node
+// A button that shows only an icon.
+export function action (name, label) {
+  const button = el('button', 'icon')
+  button.type = 'button'
+  button.title = label
+  button.ariaLabel = label
+  button.append(icon(name))
+  return button
 }
 
 // Browsers give a page the clipboard only on the device it came from or over
@@ -70,6 +70,14 @@ export async function copy (button, text) {
 
 export function copyOnClick (button, text) {
   button.onclick = () => copy(button, text())
+}
+
+// An icon that copies a text and turns into a tick once it has.
+export function copier (name, label, text) {
+  const button = action(name, label)
+  button.append(icon('done'))
+  copyOnClick(button, text)
+  return button
 }
 
 // Asks in a dialog. A choice is a value, a label and whether it is hard to undo.
