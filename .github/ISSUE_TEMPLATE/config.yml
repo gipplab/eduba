@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
  - name: Report a security vulnerability
-   url: https://github.com/ipfs/kubo/security/policy
-   about: Do not open a public issue. Email security@ipfs.io instead.
+   url: https://github.com/gipplab/eduba/security/policy
+   about: Do not open a public issue. The security policy says how to report it privately.
  - name: Getting Help on IPFS
    url: https://docs.ipfs.tech/community/#get-technical-support-and-help
    about: All information about how and where to get help on IPFS.

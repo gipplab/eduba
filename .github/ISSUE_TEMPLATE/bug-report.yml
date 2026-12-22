@@ -9,10 +9,11 @@ body:
       value: |
         - Make sure you are running the [latest version of Kubo][releases] before reporting an issue.
         - If you have an enhancement or feature request for Kubo, please select [a different option][issues].
-        - Please report possible security issues by email to security@ipfs.io
+        - Please report possible security issues privately, as the [security policy][security] describes.
 
         [issues]: https://github.com/ipfs/kubo/issues/new/choose
         [releases]: https://github.com/ipfs/kubo/releases
+        [security]: https://github.com/gipplab/eduba/security/policy
   - type: checkboxes
     attributes:
       label: Checklist
