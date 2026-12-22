@@ -10,6 +10,7 @@ The signs 𒂍𒁾𒁀 in the UI are outlines from Noto Sans Cuneiform (SIL Open
 A download creates its data in `.eduba` in your home folder (override with `EDUBA_PATH`) and runs until Ctrl+C or until its window is closed.
 Once the node is ready, its UI opens in your browser. To start without that, set [`EDUBA_BROWSER`](environment-variables.md#eduba_browser) to `0`.
 To update, run the command of the [README](../README.md#install) again, or unpack a newer archive over the old one. The data stays.
+`ipfs update install` refuses to run, since it would replace Eduba with Kubo.
 
 The `ipfs` commands in this document work with a download too. Use the `ipfs` in the `eduba` folder and point it at the data of the node:
 

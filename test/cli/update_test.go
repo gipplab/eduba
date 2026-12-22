@@ -131,6 +131,19 @@ func TestUpdate(t *testing.T) {
 	})
 }
 
+// Eduba is not updated with binaries of Kubo, which would replace it.
+func TestUpdateLeavesEduba(t *testing.T) {
+	t.Parallel()
+	node := harness.NewT(t).NewNode()
+	node.Runner.Env["HTTPS_PROXY"] = "http://127.0.0.1:1" // no request may leave the test
+
+	for _, args := range [][]string{{"check"}, {"versions"}, {"install"}, {"install", "v0.99.0"}} {
+		res := node.RunIPFS(append([]string{"update"}, args...)...)
+		assert.Equal(t, 1, res.ExitCode(), args)
+		assert.Contains(t, res.Stderr.String(), "https://github.com/gipplab/eduba#install", args)
+	}
+}
+
 // TestUpdateWhileDaemonRuns verifies that read-only update subcommands
 // (check, versions) work while the IPFS daemon holds the repo lock.
 // These commands only query the GitHub API and never touch the repo,

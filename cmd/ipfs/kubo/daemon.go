@@ -1426,9 +1426,9 @@ func startVersionChecker(ctx context.Context, nd *core.IpfsNode, enabled bool, p
 				log.Errorf(`
 ⚠️ A NEW VERSION OF KUBO DETECTED
 
-This Kubo node is running an outdated version (%s).
-%s of the sampled Kubo peers are running a higher version.
-Visit https://github.com/ipfs/kubo/releases or https://dist.ipfs.tech/#kubo and update to version %s or later.`,
+This Eduba node is based on an outdated version of Kubo (%s).
+%s of the sampled Kubo peers are running a higher version, up to %s.
+See https://github.com/gipplab/eduba/releases for a newer Eduba.`,
 					o.RunningVersion, newerPercent, o.GreatestVersion)
 			}
 			select {

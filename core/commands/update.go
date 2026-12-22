@@ -44,6 +44,14 @@ const (
 	stashDirName = "old-bin"
 )
 
+// refuseKubo keeps the updater from replacing Eduba with Kubo.
+func refuseKubo(*cmds.Request, cmds.Environment) error {
+	if githubReleaseBaseURL() != githubReleaseFmt {
+		return nil // a test with releases of its own
+	}
+	return errors.New("the updater would replace Eduba with Kubo; to update Eduba, see https://github.com/gipplab/eduba#install")
+}
+
 // UpdateCmd is the "ipfs update" command tree.
 var UpdateCmd = &cmds.Command{
 	Status: cmds.Experimental,
@@ -55,6 +63,10 @@ checksums, and replaces the running binary in place. The previous
 binary is saved so you can revert if needed.
 
 The daemon must be stopped before installing or reverting.
+
+Eduba is not updated this way, since the binaries are those of Kubo.
+Only 'revert' and 'clean' work here. To update Eduba, see
+https://github.com/gipplab/eduba#install
 `,
 		LongDescription: `
 Downloads pre-built Kubo binaries from GitHub Releases, verifies
@@ -62,6 +74,10 @@ checksums, and replaces the running binary in place. The previous
 binary is saved so you can revert if needed.
 
 The daemon must be stopped before installing or reverting.
+
+Eduba is not updated this way, since the binaries are those of Kubo.
+Only 'revert' and 'clean' work here. To update Eduba, see
+https://github.com/gipplab/eduba#install
 
 ENVIRONMENT VARIABLES
 
@@ -117,6 +133,7 @@ ENVIRONMENT VARIABLES
   GITHUB_TOKEN  Raises the API rate limit (GH_TOKEN also accepted).
 `,
 	},
+	PreRun:   refuseKubo,
 	NoRemote: true,
 	Extra:    CreateCmdExtras(SetDoesNotUseRepo(true), SetDoesNotUseConfigAsInput(true)),
 	Options: []cmds.Option{
@@ -177,6 +194,7 @@ Lists Kubo versions published on GitHub Releases. The currently
 running version is marked with an asterisk (*).
 `,
 	},
+	PreRun:   refuseKubo,
 	NoRemote: true,
 	Extra:    CreateCmdExtras(SetDoesNotUseRepo(true), SetDoesNotUseConfigAsInput(true)),
 	Options: []cmds.Option{
@@ -249,6 +267,7 @@ Previous binaries are kept in $IPFS_PATH/old-bin/ and can be
 restored with 'ipfs update revert'.
 `,
 	},
+	PreRun:   refuseKubo,
 	NoRemote: true,
 	Extra:    CreateCmdExtras(SetDoesNotUseRepo(true), SetDoesNotUseConfigAsInput(true)),
 	Arguments: []cmds.Argument{
