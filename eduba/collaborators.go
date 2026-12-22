@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ipfs/boxo/path"
 	pin "github.com/ipfs/boxo/pinning/pinner"
 	"github.com/ipfs/go-cid"
 	"github.com/ipfs/go-datastore"
@@ -455,16 +454,7 @@ func (c *Collaborators) dropFrom(ctx context.Context, id peer.ID, gone func(onde
 // drop removes a registration and the copy the checker pinned for it, as
 // "ipfs pin ondemand rm" does.
 func (c *Collaborators) drop(ctx context.Context, target cid.Cid) error {
-	held, err := ondemandpin.PinHasName(ctx, c.pins, target, ondemandpin.OnDemandPinName)
-	if err != nil {
-		return err
-	}
-	if held {
-		if err := c.api.Pin().Rm(ctx, path.FromCid(target)); err != nil {
-			return err
-		}
-	}
-	return c.store.Remove(ctx, target)
+	return ondemandpin.Drop(ctx, c.store, c.pins, c.api.Pin(), target)
 }
 
 // names returns the last part of every key below parent.

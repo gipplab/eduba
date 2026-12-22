@@ -525,6 +525,38 @@ func TestPinContextHasNoCheckTimeout(t *testing.T) {
 	assert.False(t, hasDeadline)
 }
 
+// removeDuringPin removes the registration while the content is fetched. It
+// pins all the same, as a fetch does that was about to end.
+type removeDuringPin struct {
+	*mockPins
+	store *Store
+}
+
+func (p *removeDuringPin) Pin(ctx context.Context, c cid.Cid, name string) error {
+	if err := p.store.Remove(ctx, c); err != nil {
+		return err
+	}
+	if err := p.mockPins.Pin(ctx, c, name); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+func TestCheckerKeepsNothingThatWasRemovedDuringTheFetch(t *testing.T) {
+	ctx := t.Context()
+	checker, store, _, p, _, prov := newTestChecker(t)
+	checker.pins = &removeDuringPin{mockPins: p, store: store}
+
+	c := testCID(t, "removed")
+	require.NoError(t, store.Add(ctx, c))
+	checker.checkAll(ctx)
+
+	assert.False(t, p.isPinned(c))
+	assert.Empty(t, prov.keys)
+	_, err := store.Get(ctx, c)
+	assert.ErrorIs(t, err, ErrNotRegistered)
+}
+
 func TestCheckerBackoffSkipsUntilDue(t *testing.T) {
 	ctx := context.Background()
 	store := NewStore(dssync.MutexWrap(datastore.NewMapDatastore()))

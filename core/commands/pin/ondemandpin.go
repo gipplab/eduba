@@ -198,8 +198,6 @@ Works when on-demand pinning is disabled, to clear old registrations.
 			return err
 		}
 
-		store := n.OnDemandPinStore
-
 		api, err := cmdenv.GetApi(env, req)
 		if err != nil {
 			return err
@@ -217,23 +215,7 @@ Works when on-demand pinning is disabled, to clear old registrations.
 			}
 			c := rp.RootCid()
 
-			// Check the store first so an unregistered CID errors before any pin is touched.
-			if _, err := store.Get(req.Context, c); err != nil {
-				return err
-			}
-
-			// Only remove pins carrying the Kubo-internal kubo:on-demand name; user pins on the same CID are kept.
-			hasOnDemandPin, err := ondemandpin.PinHasName(req.Context, n.Pinning, c, ondemandpin.OnDemandPinName)
-			if err != nil {
-				return fmt.Errorf("checking pin state for %s: %w", c, err)
-			}
-			if hasOnDemandPin {
-				if err := api.Pin().Rm(req.Context, rp); err != nil {
-					return fmt.Errorf("unpinning %s: %w", c, err)
-				}
-			}
-
-			if err := store.Remove(req.Context, c); err != nil {
+			if err := ondemandpin.Drop(req.Context, n.OnDemandPinStore, n.Pinning, api.Pin(), c); err != nil {
 				return err
 			}
 

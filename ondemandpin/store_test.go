@@ -96,6 +96,29 @@ func TestStoreList(t *testing.T) {
 	assert.Len(t, records, 2)
 }
 
+func TestStoreOnRemove(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	c := testCID(t, "watched")
+
+	_, err := s.OnRemove(ctx, c, func() {})
+	assert.ErrorIs(t, err, ErrNotRegistered)
+
+	calls := 0
+	for range 2 {
+		require.NoError(t, s.Add(ctx, c))
+		stop, err := s.OnRemove(ctx, c, func() { calls++ })
+		require.NoError(t, err)
+		require.NoError(t, s.Remove(ctx, c))
+		stop()
+	}
+	assert.Equal(t, 2, calls)
+
+	require.NoError(t, s.Add(ctx, c))
+	require.NoError(t, s.Remove(ctx, c))
+	assert.Equal(t, 2, calls, "nothing is called after stop")
+}
+
 func TestStoreUpdateDoesNotResurrect(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)

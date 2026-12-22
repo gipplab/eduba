@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,6 +97,33 @@ func TestPinOnDemand(t *testing.T) {
 
 		nodes[1].IPFS("pin", "ondemand", "rm", cid)
 		assert.NotContains(t, nodes[1].IPFS("pin", "ls", "--type=recursive").Stdout.String(), cid)
+	})
+
+	t.Run("rm ends the fetch of content", func(t *testing.T) {
+		t.Parallel()
+		nodes := harness.NewT(t).NewNodes(2).Init()
+		source, node := nodes[0], nodes[1]
+		node.UpdateConfig(enable)
+		nodes.StartDaemons().Connect()
+		defer nodes.StopDaemons()
+
+		// the fetch waits for a block that the source lacks at first
+		cid := source.IPFSAdd(bytes.NewReader(random.Bytes(1<<20)), "--pin=false", "--raw-leaves", "--chunker=size-262144")
+		leaves := strings.Fields(source.IPFS("refs", cid).Stdout.String())
+		lacking := leaves[len(leaves)-1]
+		block := source.IPFS("block", "get", lacking).Stdout.String()
+		source.IPFS("block", "rm", lacking)
+
+		node.IPFS("pin", "ondemand", "add", cid)
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Equal(ct, 0, node.RunIPFS("block", "stat", "--offline", leaves[0]).ExitCode())
+		}, time.Minute, 500*time.Millisecond)
+		node.IPFS("pin", "ondemand", "rm", cid)
+
+		require.Equal(t, lacking, source.PipeStrToIPFS(block, "block", "put").Stdout.Trimmed())
+		assert.Never(t, func() bool {
+			return strings.Contains(node.RunIPFS("pin", "ls", "--type=recursive").Stdout.String(), cid)
+		}, 5*time.Second, 500*time.Millisecond)
 	})
 
 	t.Run("a live count ends at --num-providers", func(t *testing.T) {

@@ -9,10 +9,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ipfs/boxo/path"
 	pin "github.com/ipfs/boxo/pinning/pinner"
 	"github.com/ipfs/go-cid"
 	logging "github.com/ipfs/go-log/v2"
 	"github.com/ipfs/kubo/config"
+	coreiface "github.com/ipfs/kubo/core/coreiface"
 	"github.com/libp2p/go-libp2p-kad-dht/amino"
 	kb "github.com/libp2p/go-libp2p-kbucket"
 	peer "github.com/libp2p/go-libp2p/core/peer"
@@ -319,7 +321,7 @@ func (c *Checker) handleUnderReplicated(runCtx, lookupCtx context.Context, rec *
 		return nil
 	}
 
-	if err := c.pins.Pin(runCtx, rec.Cid, OnDemandPinName); err != nil {
+	if err := c.fetch(runCtx, rec); err != nil {
 		return fmt.Errorf("pin: %w", err)
 	}
 	rec.LastAboveTarget = time.Time{}
@@ -331,6 +333,38 @@ func (c *Checker) handleUnderReplicated(runCtx, lookupCtx context.Context, rec *
 		log.Warnw("failed to provide after pin", "cid", rec.Cid, "error", err)
 	}
 	return nil
+}
+
+// fetch pins the content of rec, for as long as it stays registered.
+func (c *Checker) fetch(ctx context.Context, rec *Record) error {
+	pinCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	stop, err := c.store.OnRemove(ctx, rec.Cid, func() { cancel(ErrNotRegistered) })
+	if err != nil {
+		return err
+	}
+	defer stop()
+
+	err = c.pins.Pin(pinCtx, rec.Cid, OnDemandPinName)
+	if cause := context.Cause(pinCtx); errors.Is(cause, ErrNotRegistered) {
+		c.takeBack(ctx, rec.Cid)
+		return cause
+	}
+	return err
+}
+
+// takeBack removes the pin of a fetch that was cancelled, which may have been
+// set just before.
+func (c *Checker) takeBack(ctx context.Context, target cid.Cid) {
+	own, err := c.pins.PinOwnership(ctx, target, OnDemandPinName)
+	if err == nil && own.HasOnDemandPin {
+		err = c.pins.Unpin(ctx, target)
+	}
+	if err != nil {
+		log.Warnw("failed to unpin after a cancelled fetch", "cid", target, "error", err)
+		return
+	}
+	c.stopProviding(ctx, target)
 }
 
 func (c *Checker) handleWellReplicated(runCtx, lookupCtx context.Context, rec *Record, count int, own PinOwnership) error {
@@ -453,7 +487,8 @@ func (c *Checker) finishOK(ctx context.Context, rec *Record, outcome string) {
 func (c *Checker) recordFailure(ctx context.Context, rec *Record, cause error) {
 	// A check that the shutdown of the node cut short says nothing about the
 	// content. The record stays as it is, and is due again after the restart.
-	if ctx.Err() != nil {
+	// One that the removal of the content cut short has no record to update.
+	if ctx.Err() != nil || errors.Is(cause, ErrNotRegistered) {
 		return
 	}
 	rec.LastCheckedAt = c.now()
@@ -524,7 +559,7 @@ func PinOwnershipFromPinner(ctx context.Context, p pin.Pinner, c cid.Cid, onDema
 }
 
 // PinsNamed returns the CIDs that are pinned recursively under name. It reads
-// the pins once, where PinHasName looks through them for one CID.
+// the pins once.
 func PinsNamed(ctx context.Context, p pin.Pinner, name string) (*cid.Set, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -541,14 +576,27 @@ func PinsNamed(ctx context.Context, p pin.Pinner, name string) (*cid.Set, error)
 	return named, nil
 }
 
-// PinHasName is used by the rm command to identify pins managed by on-demand pinning.
-// It asks for the recursive pin of c alone, which takes no walk through the other pins.
-func PinHasName(ctx context.Context, p pin.Pinner, c cid.Cid, name string) (bool, error) {
-	pinned, err := p.CheckIfPinnedWithType(ctx, pin.Recursive, true, c)
-	if err != nil {
-		return false, err
+// Drop removes the registration of c and the pin of the checker. Pins with
+// another name stay. The registration goes first: a check that pins c after
+// that takes its pin back.
+func Drop(ctx context.Context, store *Store, pinner pin.Pinner, api coreiface.PinAPI, c cid.Cid) error {
+	if err := store.Remove(ctx, c); err != nil {
+		return err
 	}
-	return pinned[0].Pinned() && pinned[0].Name == name, nil
+	// a request that ends here must not leave the pin behind
+	ctx = context.WithoutCancel(ctx)
+
+	pinned, err := pinner.CheckIfPinnedWithType(ctx, pin.Recursive, true, c)
+	if err != nil {
+		return fmt.Errorf("checking pin state for %s: %w", c, err)
+	}
+	if !pinned[0].Pinned() || pinned[0].Name != OnDemandPinName {
+		return nil
+	}
+	if err := api.Rm(ctx, path.FromCid(c)); err != nil {
+		return fmt.Errorf("unpinning %s: %w", c, err)
+	}
+	return nil
 }
 
 // CountProviders counts providers excluding self. Asks for max+2 results so

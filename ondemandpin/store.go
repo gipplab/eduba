@@ -42,10 +42,12 @@ type Store struct {
 	ds  datastore.Batching
 	mu  sync.RWMutex
 	now func() time.Time
+
+	onRemove map[cid.Cid]func()
 }
 
 func NewStore(ds datastore.Batching) *Store {
-	return &Store{ds: ds, now: time.Now}
+	return &Store{ds: ds, now: time.Now, onRemove: make(map[cid.Cid]func())}
 }
 
 func dsKey(c cid.Cid) datastore.Key {
@@ -101,7 +103,29 @@ func (s *Store) Remove(ctx context.Context, c cid.Cid) error {
 	if err := s.ds.Delete(ctx, key); err != nil {
 		return fmt.Errorf("deleting record: %w", err)
 	}
+	if fn := s.onRemove[c]; fn != nil {
+		fn()
+	}
 	return s.ds.Sync(ctx, key)
+}
+
+// OnRemove has fn called when c is removed, until stop is called. It keeps
+// one function per CID.
+func (s *Store) OnRemove(ctx context.Context, c cid.Cid, fn func()) (stop func(), err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if has, err := s.ds.Has(ctx, dsKey(c)); err != nil {
+		return nil, fmt.Errorf("checking record: %w", err)
+	} else if !has {
+		return nil, fmt.Errorf("%s: %w", c, ErrNotRegistered)
+	}
+	s.onRemove[c] = fn
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.onRemove, c)
+	}, nil
 }
 
 func (s *Store) Get(ctx context.Context, c cid.Cid) (*Record, error) {
