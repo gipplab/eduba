@@ -30,11 +30,19 @@ type download struct {
 	total uint64        // bytes of the content
 	need  uint64        // of these, the bytes that room is kept for
 	seen  atomic.Uint64 // bytes the fetch has come across
+
+	takenBack bool
 }
 
 // left returns how much of its room the download has yet to fill.
 func (d *download) left() uint64 {
 	return min(d.need, d.total-min(d.total, d.seen.Load()))
+}
+
+// excess returns how much larger than stated the content turned out.
+func (d *download) excess() uint64 {
+	seen := d.seen.Load()
+	return seen - min(seen, d.total)
 }
 
 // CollectWith sets how the checker frees the space of blocks that nothing
@@ -112,33 +120,46 @@ func (c *Checker) tight(ctx context.Context) bool {
 }
 
 // shortBy returns how many bytes extra more would go over the storage limit,
-// with the downloads under way.
+// with the downloads under way. The excess of a download does not count: it is
+// for that download to end, and not for other content to make room.
 func (c *Checker) shortBy(ctx context.Context, extra uint64) uint64 {
 	used, limit, limited := c.usage(ctx)
 	if !limited {
 		return 0
 	}
-	want := used + c.coming() + extra
+	left, excess := c.coming()
+	want := used - min(used, excess) + left + extra
 	return want - min(want, limit)
 }
 
-// coming returns how many bytes the downloads under way have yet to add.
-func (c *Checker) coming() uint64 {
+// coming returns how many bytes the downloads under way have yet to add, and
+// how many they added in excess.
+func (c *Checker) coming() (left, excess uint64) {
 	c.downloadsMu.Lock()
 	defer c.downloadsMu.Unlock()
 
-	var sum uint64
-	for d := range c.downloads {
-		sum += d.left()
+	for _, d := range c.downloads {
+		left += d.left()
+		excess += d.excess()
 	}
-	return sum
+	return left, excess
 }
 
-// admit keeps room for the content of rec until the download is finished, if
-// need be after the node gave up content that ranks below it.
+// tooLarge reports whether d has to end, since its excess does not fit.
+func (c *Checker) tooLarge(ctx context.Context, d *download) bool {
+	if d.excess() == 0 {
+		return false
+	}
+	_, excess := c.coming()
+	return c.shortBy(ctx, excess) > 0
+}
+
+// admit keeps room for the content of rec until the check is over, if need be
+// after the node gave up content that ranks below it.
 func (c *Checker) admit(ctx context.Context, rec *Record) (*download, error) {
 	d := &download{}
 	if _, _, limited := c.usage(ctx); !limited {
+		c.begin(rec.Cid, d)
 		return d, nil
 	}
 	here, missing, err := c.pins.Measure(ctx, rec.Cid)
@@ -152,30 +173,38 @@ func (c *Checker) admit(ctx context.Context, rec *Record) (*download, error) {
 	if rec.LastResult == "storage-limit" {
 		d.need = d.total
 	}
-	if d.need == 0 {
-		return d, nil
+	if d.need > 0 {
+		c.roomMu.Lock()
+		defer c.roomMu.Unlock()
+		if !c.makeRoom(ctx, c.claim(rec), d.need) {
+			return nil, errNoRoom
+		}
 	}
-
-	c.roomMu.Lock()
-	defer c.roomMu.Unlock()
-	if !c.makeRoom(ctx, c.claim(rec), d.need) {
-		return nil, errNoRoom
-	}
-	c.downloadsMu.Lock()
-	defer c.downloadsMu.Unlock()
-	c.downloads[d] = struct{}{}
+	c.begin(rec.Cid, d)
 	return d, nil
 }
 
-func (c *Checker) finish(d *download) {
+func (c *Checker) begin(target cid.Cid, d *download) {
 	c.downloadsMu.Lock()
 	defer c.downloadsMu.Unlock()
-	delete(c.downloads, d)
+	c.downloads[target] = d
 }
 
-// trim runs after checks. It frees the space of the surplus copies they
-// released, and brings a node that is above its storage limit back below it,
-// as far as content that ranks below the best it holds allows.
+// finish ends the download of target, if there was one. It comes after the
+// record is saved: until then a collection spares what was taken back.
+func (c *Checker) finish(target cid.Cid) {
+	c.downloadsMu.Lock()
+	defer c.downloadsMu.Unlock()
+
+	if d := c.downloads[target]; d != nil && d.takenBack {
+		c.released.Store(true)
+	}
+	delete(c.downloads, target)
+}
+
+// trim runs after checks. It frees the space of what they let go, and brings a
+// node that is above its storage limit back below it, as far as content that
+// ranks below the best it holds allows.
 func (c *Checker) trim(ctx context.Context) {
 	if !c.canGiveUp() {
 		return

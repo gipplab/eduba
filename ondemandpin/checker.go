@@ -97,7 +97,7 @@ type Checker struct {
 	sizes       map[cid.Cid]uint64 // measured sizes of held content, guarded by roomMu
 
 	downloadsMu sync.Mutex
-	downloads   map[*download]struct{}
+	downloads   map[cid.Cid]*download
 
 	urgentMu sync.Mutex
 	urgent   []cid.Cid
@@ -133,7 +133,7 @@ func NewChecker(
 
 		now:       time.Now,
 		sizes:     make(map[cid.Cid]uint64),
-		downloads: make(map[*download]struct{}),
+		downloads: make(map[cid.Cid]*download),
 		wakeCh:    make(chan struct{}, 1),
 	}
 	c.graceJitter = c.defaultGraceJitter
@@ -242,6 +242,8 @@ func (c *Checker) checkRecord(ctx context.Context, rec *Record, immediate bool) 
 		return
 	}
 
+	defer c.finish(rec.Cid)
+
 	lookupCtx, cancel := context.WithTimeout(ctx, CheckTimeout)
 	defer cancel()
 
@@ -343,7 +345,6 @@ func (c *Checker) fetch(ctx context.Context, rec *Record) error {
 	if err != nil {
 		return err
 	}
-	defer c.finish(d)
 
 	pinCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -353,7 +354,7 @@ func (c *Checker) fetch(ctx context.Context, rec *Record) error {
 	}
 	err = c.pins.Pin(pinCtx, rec.Cid, OnDemandPinName, func(seen uint64) {
 		d.seen.Store(seen)
-		if seen > d.total && c.shortBy(ctx, 0) > 0 {
+		if c.tooLarge(ctx, d) {
 			cancel(errNoRoom)
 		}
 	})
@@ -368,6 +369,7 @@ func (c *Checker) fetch(ctx context.Context, rec *Record) error {
 	default:
 		return nil
 	}
+	d.takenBack = true
 	c.takeBack(ctx, rec.Cid)
 	return cause
 }
@@ -383,7 +385,6 @@ func (c *Checker) takeBack(ctx context.Context, target cid.Cid) {
 		log.Warnw("failed to unpin after a cancelled fetch", "cid", target, "error", err)
 		return
 	}
-	c.released.Store(true)
 	c.stopProviding(ctx, target)
 }
 

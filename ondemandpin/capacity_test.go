@@ -70,8 +70,10 @@ func (n *node) hold(name string, size uint64, from peer.ID, copies int) cid.Cid 
 func (n *node) register(name string, size uint64, from peer.ID) cid.Cid {
 	n.t.Helper()
 	c := testCID(n.t, name)
-	require.NoError(n.t, n.store.AddFrom(n.t.Context(), c, name, from))
+	n.disk.mu.Lock()
 	n.disk.sizes[c] = size
+	n.disk.mu.Unlock()
+	require.NoError(n.t, n.store.AddFrom(n.t.Context(), c, name, from))
 	return c
 }
 
@@ -200,16 +202,33 @@ func TestCheckerKeepsRoomForDownloads(t *testing.T) {
 
 		n.checkAll(t.Context())
 		assert.Equal(t, int32(2), pins.fetches.Load())
-		assert.Zero(t, n.coming())
+		assert.Empty(t, n.downloads)
 	})
 }
 
-func TestDownloadLeft(t *testing.T) {
+func TestDownloadLeftAndExcess(t *testing.T) {
 	d := &download{total: 100, need: 60}
-	for _, step := range []struct{ seen, left uint64 }{{0, 60}, {40, 60}, {70, 30}, {100, 0}, {150, 0}} {
+	for _, step := range []struct{ seen, left, excess uint64 }{{0, 60, 0}, {40, 60, 0}, {70, 30, 0}, {100, 0, 0}, {150, 0, 50}} {
 		d.seen.Store(step.seen)
 		assert.Equal(t, step.left, d.left(), "after %d bytes", step.seen)
+		assert.Equal(t, step.excess, d.excess(), "after %d bytes", step.seen)
 	}
+}
+
+// No held content is given up for what a fetch adds beyond the stated size.
+func TestExcessOfADownloadIsItsOwn(t *testing.T) {
+	n := newNode(t, 100)
+	held := n.hold("held", 90, n.other, 1)
+	n.hold("own", 5, "", 1)
+	large := n.register("large", 80, n.other)
+	n.disk.set(large, "")
+	d := &download{total: 1}
+	d.seen.Store(80)
+	n.begin(large, d)
+
+	n.trim(t.Context())
+	assert.True(t, n.holds(held))
+	assert.True(t, n.tooLarge(t.Context(), d))
 }
 
 // Content that is larger than its links state is held to the limit as well.

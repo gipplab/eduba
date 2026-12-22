@@ -115,8 +115,12 @@ func newMockPins() *mockPins {
 }
 
 func (m *mockPins) Pin(_ context.Context, c cid.Cid, name string, report func(uint64)) error {
+	m.mu.Lock()
+	size := m.sizes[c]
+	m.mu.Unlock()
+	report(size) // before it takes up space, so that other checks can tell whose it is
 	m.set(c, name)
-	report(m.sizes[c])
+	report(size)
 	return nil
 }
 

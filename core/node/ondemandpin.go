@@ -24,7 +24,7 @@ import (
 // pinIdleTimeout cancels a pin when no new blocks arrive for this long.
 const pinIdleTimeout = 2 * time.Minute
 
-const pinReportInterval = time.Second
+const pinReportInterval = 100 * time.Millisecond
 
 type kuboPinService struct {
 	pinner pin.Pinner
