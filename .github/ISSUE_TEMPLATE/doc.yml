@@ -1,28 +1,20 @@
 name: Documentation Issue
-description: Report missing, erroneous docs, broken links or propose new Kubo docs.
+description: Report missing or wrong documentation of Eduba, or a broken link.
 labels:
-  - topic/docs-ipfs
-  - need/triage
+  - documentation
 body:
   - type: markdown
     attributes:
       value: |
-        Problems with documentation on https://docs.ipfs.tech should be reported to https://github.com/ipfs/ipfs-docs
-  - type: checkboxes
-    attributes:
-      label: Checklist
-      description: Please verify the following.
-      options:
-        - label: I am reporting a documentation issue in this repo, not https://docs.ipfs.tech.
-          required: true
-        - label: I have searched on the [issue tracker](https://github.com/ipfs/kubo/issues?q=is%3Aissue) for my issue.
-          required: true
+        Problems with https://docs.ipfs.tech should be reported to https://github.com/ipfs/ipfs-docs
   - type: input
     attributes:
       label: Location
       description: |
         If possible, please provide a link to the documentation issue.
   - type: textarea
+    validations:
+      required: true
     attributes:
       label: Description
       description: |

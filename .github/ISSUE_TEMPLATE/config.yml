@@ -3,14 +3,17 @@ contact_links:
  - name: Report a security vulnerability
    url: https://github.com/gipplab/eduba/security/policy
    about: Do not open a public issue. The security policy says how to report it privately.
+ - name: Eduba in detail
+   url: https://github.com/gipplab/eduba/blob/master/docs/eduba.md#readme
+   about: How long a copy stays, a full storage, collaborating, trust and invite codes.
  - name: Getting Help on IPFS
    url: https://docs.ipfs.tech/community/#get-technical-support-and-help
    about: All information about how and where to get help on IPFS.
- - name: Kubo configuration reference
-   url: https://github.com/ipfs/kubo/blob/master/docs/config.md#readme
+ - name: Configuration reference
+   url: https://github.com/gipplab/eduba/blob/master/docs/config.md#readme
    about: Documentation on the different configuration settings
- - name: Kubo experimental features docs
-   url: https://github.com/ipfs/kubo/blob/master/docs/experimental-features.md#readme
+ - name: Experimental features docs
+   url: https://github.com/gipplab/eduba/blob/master/docs/experimental-features.md#readme
    about: Documentation on Private Networks, Filestore and other experimental features.
  - name: Kubo RPC API Reference
    url: https://docs.ipfs.tech/reference/kubo/rpc/
