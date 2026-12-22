@@ -46,17 +46,17 @@ type PinOwnership struct {
 }
 
 type PinService interface {
-	Pin(ctx context.Context, c cid.Cid, name string) error
+	// Pin fetches and pins the DAG below c. Meanwhile and at the end it
+	// reports how many bytes of the DAG it has seen.
+	Pin(ctx context.Context, c cid.Cid, name string, report func(seen uint64)) error
 	Unpin(ctx context.Context, c cid.Cid) error
 	PinOwnership(ctx context.Context, c cid.Cid, onDemandName string) (PinOwnership, error)
 
 	// Held returns the CIDs that are pinned under name.
 	Held(ctx context.Context, name string) (*cid.Set, error)
-	// Size returns the size of the DAG below c, as its root states it.
-	Size(ctx context.Context, c cid.Cid) (uint64, error)
-	// Missing returns how much of the DAG below c was not on this node
-	// when it was called. Both fetch the root to find out.
-	Missing(ctx context.Context, c cid.Cid) (uint64, error)
+	// Measure returns how many bytes of the DAG below c are on this node, and
+	// how many are missing according to its links. It fetches the root.
+	Measure(ctx context.Context, c cid.Cid) (here, missing uint64, err error)
 }
 
 type StorageChecker interface {
@@ -93,7 +93,11 @@ type Checker struct {
 	roomMu      sync.Mutex // one check makes room at a time
 	collect     atomic.Pointer[func(context.Context) error]
 	collectedAt time.Time
-	released    atomic.Bool // a surplus copy was unpinned and its space is not freed yet
+	released    atomic.Bool        // the checker let go of blocks whose space is not freed yet
+	sizes       map[cid.Cid]uint64 // measured sizes of held content, guarded by roomMu
+
+	downloadsMu sync.Mutex
+	downloads   map[*download]struct{}
 
 	urgentMu sync.Mutex
 	urgent   []cid.Cid
@@ -127,8 +131,10 @@ func NewChecker(
 		makeRoomEnabled:  cfg.MakeRoom.WithDefault(false),
 		dryRun:           cfg.DryRun.WithDefault(false),
 
-		now:    time.Now,
-		wakeCh: make(chan struct{}, 1),
+		now:       time.Now,
+		sizes:     make(map[cid.Cid]uint64),
+		downloads: make(map[*download]struct{}),
+		wakeCh:    make(chan struct{}, 1),
 	}
 	c.graceJitter = c.defaultGraceJitter
 	return c
@@ -311,18 +317,14 @@ func (c *Checker) handleUnderReplicated(runCtx, lookupCtx context.Context, rec *
 		return nil
 	}
 
-	fits, err := c.admit(runCtx, rec)
-	if err != nil {
-		return fmt.Errorf("size: %w", err)
-	}
-	if !fits {
-		log.Warnw("skipping pin: no room below the storage limit", "cid", rec.Cid)
+	err = c.fetch(runCtx, rec)
+	if errors.Is(err, errNoRoom) {
+		log.Warnw("not pinned: no room below the storage limit", "cid", rec.Cid)
 		rec.LastResult = "storage-limit"
 		return nil
 	}
-
-	if err := c.fetch(runCtx, rec); err != nil {
-		return fmt.Errorf("pin: %w", err)
+	if err != nil {
+		return err
 	}
 	rec.LastAboveTarget = time.Time{}
 	rec.UnpinAt = time.Time{}
@@ -335,7 +337,7 @@ func (c *Checker) handleUnderReplicated(runCtx, lookupCtx context.Context, rec *
 	return nil
 }
 
-// fetch pins the content of rec, for as long as it stays registered.
+// fetch pins the content of rec, for as long as it stays registered and fits.
 func (c *Checker) fetch(ctx context.Context, rec *Record) error {
 	pinCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -345,12 +347,30 @@ func (c *Checker) fetch(ctx context.Context, rec *Record) error {
 	}
 	defer stop()
 
-	err = c.pins.Pin(pinCtx, rec.Cid, OnDemandPinName)
-	if cause := context.Cause(pinCtx); errors.Is(cause, ErrNotRegistered) {
-		c.takeBack(ctx, rec.Cid)
-		return cause
+	d, err := c.admit(ctx, rec)
+	if err != nil {
+		return err
 	}
-	return err
+	defer c.finish(d)
+
+	err = c.pins.Pin(pinCtx, rec.Cid, OnDemandPinName, func(seen uint64) {
+		d.seen.Store(seen)
+		if seen > d.total && c.shortBy(ctx, 0) > 0 {
+			cancel(errNoRoom)
+		}
+	})
+	cause := context.Cause(pinCtx)
+	switch {
+	case errors.Is(cause, errNoRoom):
+		rec.Seen = d.seen.Load()
+	case errors.Is(cause, ErrNotRegistered):
+	case err != nil:
+		return fmt.Errorf("pin: %w", err)
+	default:
+		return nil
+	}
+	c.takeBack(ctx, rec.Cid)
+	return cause
 }
 
 // takeBack removes the pin of a fetch that was cancelled, which may have been
@@ -364,6 +384,7 @@ func (c *Checker) takeBack(ctx context.Context, target cid.Cid) {
 		log.Warnw("failed to unpin after a cancelled fetch", "cid", target, "error", err)
 		return
 	}
+	c.released.Store(true)
 	c.stopProviding(ctx, target)
 }
 

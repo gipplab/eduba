@@ -44,7 +44,7 @@ Design highlights:
 
 - **Pin partitioning**: the checker marks its pins with the reserved name
   `kubo:on-demand` so it never removes a user pin.
-- **Storage budget**: fetches only content that fits below `StorageMax * StorageGCWatermark`, by the size its root states. Content that is on the node already is pinned in any case.
+- **Storage budget**: fetches only content that fits below `StorageMax * StorageGCWatermark`, by the size its root states, and ends a fetch that turns out larger. Content that is on the node already is pinned in any case.
 - **Safe from garbage collection**: `ipfs repo gc` leaves alone what is registered and not decided on yet, and `ipfs pin ondemand add --adopt` takes over the pin of content that was added with one.
 - **Using the room there is**: with `OnDemandPinning.UnpinThreshold` the checker keeps content that has more providers than the target until the repo has reached that percentage of its storage limit, and content the node added itself until it has to make room. Fewer copies are given up, which helps where providers come and go. It is off by default; where a profile set it, `ipfs config --json OnDemandPinning.UnpinThreshold 0` turns it off again.
 - **Making room**: with `OnDemandPinning.MakeRoom` a node at its limit unpins what the checker pinned and matters less for what matters more, and collects garbage to free the space. Content from other nodes goes before the node's own, and content with many providers before content with few. It is off by default; where a profile turned it on, `ipfs config --json OnDemandPinning.MakeRoom false` turns it off again.

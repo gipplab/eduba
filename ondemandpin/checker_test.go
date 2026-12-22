@@ -73,16 +73,21 @@ func (m *mockRouting) FindProvidersAsync(ctx context.Context, c cid.Cid, limit i
 func (m *mockRouting) Provide(context.Context, cid.Cid, bool) error { return nil }
 
 type mockProvider struct {
+	mu      sync.Mutex
 	keys    []mh.Multihash
 	stopped []mh.Multihash
 }
 
 func (m *mockProvider) StartProviding(_ bool, keys ...mh.Multihash) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.keys = append(m.keys, keys...)
 	return nil
 }
 
 func (m *mockProvider) StopProviding(keys ...mh.Multihash) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.stopped = append(m.stopped, keys...)
 	return nil
 }
@@ -94,6 +99,7 @@ type mockPins struct {
 	pinned map[cid.Cid]string
 	loose  map[cid.Cid]struct{}
 	sizes  map[cid.Cid]uint64
+	stated map[cid.Cid]uint64 // where the links misstate the size
 	limit  uint64
 
 	collections int
@@ -104,15 +110,21 @@ func newMockPins() *mockPins {
 		pinned: make(map[cid.Cid]string),
 		loose:  make(map[cid.Cid]struct{}),
 		sizes:  make(map[cid.Cid]uint64),
+		stated: make(map[cid.Cid]uint64),
 	}
 }
 
-func (m *mockPins) Pin(_ context.Context, c cid.Cid, name string) error {
+func (m *mockPins) Pin(_ context.Context, c cid.Cid, name string, report func(uint64)) error {
+	m.set(c, name)
+	report(m.sizes[c])
+	return nil
+}
+
+func (m *mockPins) set(c cid.Cid, name string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.pinned[c] = name
 	delete(m.loose, c)
-	return nil
 }
 
 func (m *mockPins) Unpin(_ context.Context, c cid.Cid) error {
@@ -135,19 +147,16 @@ func (m *mockPins) Held(_ context.Context, name string) (*cid.Set, error) {
 	return held, nil
 }
 
-func (m *mockPins) Size(_ context.Context, c cid.Cid) (uint64, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.sizes[c], nil
-}
-
-func (m *mockPins) Missing(_ context.Context, c cid.Cid) (uint64, error) {
+func (m *mockPins) Measure(_ context.Context, c cid.Cid) (here, missing uint64, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.onDisk(c) {
-		return 0, nil
+		return m.sizes[c], 0, nil
 	}
-	return m.sizes[c], nil
+	if stated, ok := m.stated[c]; ok {
+		return 0, stated, nil
+	}
+	return 0, m.sizes[c], nil
 }
 
 func (m *mockPins) onDisk(c cid.Cid) bool {
@@ -297,7 +306,7 @@ func TestCheckerGraceIncludesJitter(t *testing.T) {
 	c := testCID(t, "jitter")
 
 	require.NoError(t, store.Add(ctx, c))
-	require.NoError(t, p.Pin(ctx, c, OnDemandPinName))
+	p.set(c, OnDemandPinName)
 	holdAtRank(checker, r, c, 9, 8)
 
 	checker.checkAll(ctx)
@@ -348,7 +357,7 @@ func TestCheckerOwnsPinByNameNotStoreField(t *testing.T) {
 	c := testCID(t, "name-owned")
 
 	require.NoError(t, store.Add(ctx, c))
-	require.NoError(t, p.Pin(ctx, c, OnDemandPinName))
+	p.set(c, OnDemandPinName)
 	holdAtRank(checker, r, c, 9, 8)
 
 	checker.checkAll(ctx)
@@ -489,11 +498,11 @@ type failPinOnce struct {
 	fail bool
 }
 
-func (p *failPinOnce) Pin(ctx context.Context, c cid.Cid, name string) error {
+func (p *failPinOnce) Pin(ctx context.Context, c cid.Cid, name string, report func(uint64)) error {
 	if p.fail {
 		return errors.New("pin failed")
 	}
-	return p.mockPins.Pin(ctx, c, name)
+	return p.mockPins.Pin(ctx, c, name, report)
 }
 
 type capturePinCtx struct {
@@ -501,9 +510,9 @@ type capturePinCtx struct {
 	pinCtx context.Context
 }
 
-func (p *capturePinCtx) Pin(ctx context.Context, c cid.Cid, name string) error {
+func (p *capturePinCtx) Pin(ctx context.Context, c cid.Cid, name string, report func(uint64)) error {
 	p.pinCtx = ctx
-	return p.mockPins.Pin(ctx, c, name)
+	return p.mockPins.Pin(ctx, c, name, report)
 }
 
 func TestPinContextHasNoCheckTimeout(t *testing.T) {
@@ -532,11 +541,11 @@ type removeDuringPin struct {
 	store *Store
 }
 
-func (p *removeDuringPin) Pin(ctx context.Context, c cid.Cid, name string) error {
+func (p *removeDuringPin) Pin(ctx context.Context, c cid.Cid, name string, report func(uint64)) error {
 	if err := p.store.Remove(ctx, c); err != nil {
 		return err
 	}
-	if err := p.mockPins.Pin(ctx, c, name); err != nil {
+	if err := p.mockPins.Pin(ctx, c, name, report); err != nil {
 		return err
 	}
 	return ctx.Err()
@@ -616,7 +625,7 @@ func TestCheckerDryRunDoesNotPinOrUnpin(t *testing.T) {
 	assert.Equal(t, 2, rec.LastProviderCount)
 
 	clock.Advance(time.Minute)
-	require.NoError(t, p.Pin(ctx, c, OnDemandPinName))
+	p.set(c, OnDemandPinName)
 	holdAtRank(checker, r, c, 9, 8)
 	checker.checkAll(ctx)
 	assert.True(t, p.isPinned(c))
@@ -638,7 +647,7 @@ func TestCheckerClosestUnpinsLast(t *testing.T) {
 	checker, store, r, p, clock, _ := newTestChecker(t)
 	c := testCID(t, "closest")
 	require.NoError(t, store.Add(ctx, c))
-	require.NoError(t, p.Pin(ctx, c, OnDemandPinName))
+	p.set(c, OnDemandPinName)
 	holdAtRank(checker, r, c, 10, 0)
 
 	checker.checkAll(ctx)
@@ -661,8 +670,8 @@ func TestCheckerUnpinsFarthestFirst(t *testing.T) {
 	second, storeS, rS, pS, clockS, _ := newTestChecker(t)
 	require.NoError(t, storeF.Add(ctx, c))
 	require.NoError(t, storeS.Add(ctx, c))
-	require.NoError(t, pF.Pin(ctx, c, OnDemandPinName))
-	require.NoError(t, pS.Pin(ctx, c, OnDemandPinName))
+	pF.set(c, OnDemandPinName)
+	pS.set(c, OnDemandPinName)
 	holdAtRank(farthest, rF, c, 10, 9)
 	holdAtRank(second, rS, c, 10, 8)
 
@@ -696,7 +705,7 @@ func TestCheckerKeepsProvidingWhileStillPinned(t *testing.T) {
 	checker.pins = &stillPinned{p}
 	c := testCID(t, "still-pinned")
 	require.NoError(t, store.Add(ctx, c))
-	require.NoError(t, p.Pin(ctx, c, OnDemandPinName))
+	p.set(c, OnDemandPinName)
 	holdAtRank(checker, r, c, 9, 8)
 
 	checker.checkAll(ctx)

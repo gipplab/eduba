@@ -652,11 +652,12 @@ garbage-collected.
 
 The checker respects `Datastore.StorageMax` times
 `Datastore.StorageGCWatermark`: content that has to be fetched is pinned only
-if it fits, by the size its root states. Content that is on the node already
-is pinned in any case. With `OnDemandPinning.MakeRoom` a node at its limit
-gives up what the checker pinned and matters less for what matters more, and
-collects garbage to free the space: content from other nodes goes before the
-node's own, and content with many providers before content with few.
+if it fits, by the size its root states. If it turns out larger, the fetch ends
+at the limit. Content that is on the node already is pinned in any case. With
+`OnDemandPinning.MakeRoom` a node at its limit gives up what the checker pinned
+and matters less for what matters more, and collects garbage to free the space:
+content from other nodes goes before the node's own, and content with many
+providers before content with few.
 
 With `OnDemandPinning.UnpinThreshold` the checker unpins nothing while the
 repo is below that percentage of the limit. Content with more providers than

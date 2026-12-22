@@ -36,6 +36,7 @@ type Record struct {
 	LastProviderCount int       `json:"LastProviderCount,omitempty"`
 	CloserProviders   int       `json:"CloserProviders,omitempty"` // of those, the ones closer to the CID than this node
 	LastResult        string    `json:"LastResult,omitempty"`
+	Seen              uint64    `json:"Seen,omitempty"` // bytes of the content that were seen when it turned out not to fit
 	CreatedAt         time.Time `json:"CreatedAt"`
 }
 

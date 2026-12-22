@@ -2512,8 +2512,9 @@ times [`Datastore.StorageGCWatermark`](#datastorestoragegcwatermark).
 
 Content that is on the node already is pinned in any case, since it takes no
 further room. Content that has to be fetched has to fit, by the size its root
-states. When `false`, a CID that does not fit waits with the result
-`storage-limit`, and the checker gives up nothing for it.
+states. If it turns out larger, the fetch ends at the limit. When `false`, a CID
+that does not fit waits with the result `storage-limit`, and the checker gives
+up nothing for it.
 
 When `true`, the node holds on to the content that matters most:
 

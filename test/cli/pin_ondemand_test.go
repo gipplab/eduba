@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -251,6 +252,29 @@ func TestPinOnDemand(t *testing.T) {
 		}, time.Minute, 500*time.Millisecond)
 		assert.Contains(t, onDemandPins(node), own)
 		assert.Contains(t, onDemandRecord(node, theirs), `"LastResult":"storage-limit"`)
+	})
+
+	t.Run("a file that is larger than its links state does not stay above the limit", func(t *testing.T) {
+		t.Parallel()
+		nodes := harness.NewT(t).NewNodes(2).Init()
+		source, node := nodes[0], nodes[1]
+		node.UpdateConfig(func(cfg *config.Config) {
+			enable(cfg)
+			cfg.Datastore.StorageMax = "3MiB"
+			cfg.Datastore.StorageGCWatermark = 100
+		})
+		nodes.StartDaemons().Connect()
+		defer nodes.StopDaemons()
+
+		root := source.IPFS("dag", "get", source.IPFSAdd(bytes.NewReader(random.Bytes(2*limit)))).Stdout.String()
+		root = regexp.MustCompile(`"Tsize":\d+`).ReplaceAllString(root, `"Tsize":1`)
+		cid := source.PipeStrToIPFS(root, "dag", "put", "--store-codec=dag-pb", "--pin").Stdout.Trimmed()
+
+		node.IPFS("pin", "ondemand", "add", cid)
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Contains(ct, onDemandRecord(node, cid), `"LastResult":"storage-limit"`)
+		}, time.Minute, 500*time.Millisecond)
+		assert.Empty(t, onDemandPins(node))
 	})
 
 	t.Run("a node at its limit keeps what it has while making room is off", func(t *testing.T) {

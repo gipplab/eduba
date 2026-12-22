@@ -1,7 +1,10 @@
 package ondemandpin
 
 import (
+	"context"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ipfs/go-cid"
@@ -54,7 +57,7 @@ func (n *node) hold(name string, size uint64, from peer.ID, copies int) cid.Cid 
 	n.t.Helper()
 	ctx := n.t.Context()
 	c := n.register(name, size, from)
-	require.NoError(n.t, n.disk.Pin(ctx, c, OnDemandPinName))
+	n.disk.set(c, OnDemandPinName)
 
 	rec := mustGet(n.t, n.store, c)
 	rec.LastCheckedAt = n.now()
@@ -171,6 +174,94 @@ func TestCheckerTurnsAwayAgainWhatDidNotFit(t *testing.T) {
 	n.disk.loose[large] = struct{}{}
 	n.check(large)
 	assert.False(t, n.holds(large))
+}
+
+// slowPins takes a while for every fetch and counts them.
+type slowPins struct {
+	*mockPins
+	fetches atomic.Int32
+}
+
+func (p *slowPins) Pin(ctx context.Context, c cid.Cid, name string, report func(uint64)) error {
+	p.fetches.Add(1)
+	time.Sleep(time.Minute)
+	return p.mockPins.Pin(ctx, c, name, report)
+}
+
+// Checks that run side by side do not count on the same room.
+func TestCheckerKeepsRoomForDownloads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newNode(t, 100)
+		pins := &slowPins{mockPins: n.disk}
+		n.pins = pins
+		for _, name := range []string{"a", "b", "c", "d"} {
+			n.register(name, 40, n.other)
+		}
+
+		n.checkAll(t.Context())
+		assert.Equal(t, int32(2), pins.fetches.Load())
+		assert.Zero(t, n.coming())
+	})
+}
+
+func TestDownloadLeft(t *testing.T) {
+	d := &download{total: 100, need: 60}
+	for _, step := range []struct{ seen, left uint64 }{{0, 60}, {40, 60}, {70, 30}, {100, 0}, {150, 0}} {
+		d.seen.Store(step.seen)
+		assert.Equal(t, step.left, d.left(), "after %d bytes", step.seen)
+	}
+}
+
+// Content that is larger than its links state is held to the limit as well.
+func TestCheckerDoesNotCountOnTheStatedSize(t *testing.T) {
+	n := newNode(t, 100)
+	pins := &slowPins{mockPins: n.disk}
+	own := n.hold("own", 60, "", 1)
+	understate := func(name string, size uint64) cid.Cid {
+		c := n.register(name, size, n.other)
+		n.disk.stated[c] = 1
+		return c
+	}
+
+	small := understate("small", 30)
+	n.check(small)
+	assert.True(t, n.holds(small), "it fits all the same")
+
+	synctest.Test(t, func(t *testing.T) {
+		n.pins = pins
+		large := understate("large", 80)
+		n.check(large)
+		assert.False(t, n.holds(large))
+		rec := mustGet(t, n.store, large)
+		assert.Equal(t, "storage-limit", rec.LastResult)
+		assert.Equal(t, uint64(80), rec.Seen)
+
+		require.NoError(t, n.disk.collect(t.Context()))
+		n.check(large)
+		assert.Equal(t, int32(1), pins.fetches.Load(), "it is not fetched again without room")
+	})
+	assert.True(t, n.holds(own))
+}
+
+// What a fetch leaves behind that did not fit goes at once and before anything
+// held, even right after a collection.
+func TestCheckerClearsUpAfterAFetchThatDidNotFit(t *testing.T) {
+	n := newNode(t, 100)
+	fetch := func(name string, size uint64) (used uint64) {
+		c := n.register(name, size, n.other)
+		n.disk.stated[c] = 1
+		n.collectedAt = n.now()
+		n.checkAll(t.Context())
+		assert.False(t, n.holds(c))
+		used, _, _ = n.usage(t.Context())
+		return used
+	}
+	assert.Zero(t, fetch("too large", 120))
+
+	own, theirs := n.hold("own", 20, "", 1), n.hold("theirs", 70, n.other, 1)
+	assert.Equal(t, uint64(90), fetch("large", 80))
+	assert.True(t, n.holds(own))
+	assert.True(t, n.holds(theirs))
 }
 
 // Files of other nodes go before the node's own, and within both the ones

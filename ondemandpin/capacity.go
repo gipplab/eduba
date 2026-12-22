@@ -3,9 +3,13 @@ package ondemandpin
 import (
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"slices"
+	"sync/atomic"
 	"time"
 
+	"github.com/ipfs/go-cid"
 	peer "github.com/libp2p/go-libp2p/core/peer"
 )
 
@@ -17,6 +21,21 @@ import (
 // spare. Under it the node keeps them all. Above it, room is tight: the node
 // releases them after the grace period, and frees their space to see when it
 // is back below the threshold.
+
+var errNoRoom = errors.New("no room below the storage limit")
+
+// A download is content on its way to this node. Its size is what the links
+// state, which may be wrong.
+type download struct {
+	total uint64        // bytes of the content
+	need  uint64        // of these, the bytes that room is kept for
+	seen  atomic.Uint64 // bytes the fetch has come across
+}
+
+// left returns how much of its room the download has yet to fill.
+func (d *download) left() uint64 {
+	return min(d.need, d.total-min(d.total, d.seen.Load()))
+}
 
 // CollectWith sets how the checker frees the space of blocks that nothing
 // pins. Until it is set the checker gives up nothing to make room.
@@ -92,32 +111,66 @@ func (c *Checker) tight(ctx context.Context) bool {
 	return limited && used >= limit/100*c.unpinThreshold
 }
 
-// shortBy returns how many bytes extra more would go over the storage limit.
+// shortBy returns how many bytes extra more would go over the storage limit,
+// with the downloads under way.
 func (c *Checker) shortBy(ctx context.Context, extra uint64) uint64 {
 	used, limit, limited := c.usage(ctx)
-	if !limited || used+extra <= limit {
+	if !limited {
 		return 0
 	}
-	return used + extra - limit
+	want := used + c.coming() + extra
+	return want - min(want, limit)
 }
 
-// admit reports whether the node has room for the content of rec, if need be
-// after it gave up content that ranks below it.
-func (c *Checker) admit(ctx context.Context, rec *Record) (bool, error) {
+// coming returns how many bytes the downloads under way have yet to add.
+func (c *Checker) coming() uint64 {
+	c.downloadsMu.Lock()
+	defer c.downloadsMu.Unlock()
+
+	var sum uint64
+	for d := range c.downloads {
+		sum += d.left()
+	}
+	return sum
+}
+
+// admit keeps room for the content of rec until the download is finished, if
+// need be after the node gave up content that ranks below it.
+func (c *Checker) admit(ctx context.Context, rec *Record) (*download, error) {
+	d := &download{}
 	if _, _, limited := c.usage(ctx); !limited {
-		return true, nil
+		return d, nil
+	}
+	here, missing, err := c.pins.Measure(ctx, rec.Cid)
+	if err != nil {
+		return nil, fmt.Errorf("size: %w", err)
 	}
 	// What is on the node already takes no further room. Not so for content
 	// that was turned away before: what is here of that is a leftover.
-	measure := c.pins.Missing
+	d.total = max(here+missing, rec.Seen)
+	d.need = d.total - here
 	if rec.LastResult == "storage-limit" {
-		measure = c.pins.Size
+		d.need = d.total
 	}
-	need, err := measure(ctx, rec.Cid)
-	if err != nil {
-		return false, err
+	if d.need == 0 {
+		return d, nil
 	}
-	return need == 0 || c.makeRoom(ctx, c.claim(rec), need), nil
+
+	c.roomMu.Lock()
+	defer c.roomMu.Unlock()
+	if !c.makeRoom(ctx, c.claim(rec), d.need) {
+		return nil, errNoRoom
+	}
+	c.downloadsMu.Lock()
+	defer c.downloadsMu.Unlock()
+	c.downloads[d] = struct{}{}
+	return d, nil
+}
+
+func (c *Checker) finish(d *download) {
+	c.downloadsMu.Lock()
+	defer c.downloadsMu.Unlock()
+	delete(c.downloads, d)
 }
 
 // trim runs after checks. It frees the space of the surplus copies they
@@ -127,6 +180,9 @@ func (c *Checker) trim(ctx context.Context) {
 	if !c.canGiveUp() {
 		return
 	}
+	c.roomMu.Lock()
+	defer c.roomMu.Unlock()
+
 	c.collectReleased(ctx)
 	if c.shortBy(ctx, 0) == 0 {
 		return
@@ -139,11 +195,9 @@ func (c *Checker) trim(ctx context.Context) {
 }
 
 // makeRoom reports whether extra more bytes fit below the storage limit, if
-// need be after the node gave up content that ranks below bar.
+// need be after the node gave up content that ranks below bar. The caller
+// holds roomMu.
 func (c *Checker) makeRoom(ctx context.Context, bar int, extra uint64) bool {
-	c.roomMu.Lock()
-	defer c.roomMu.Unlock()
-
 	short := c.shortBy(ctx, extra)
 	if short == 0 {
 		return true
@@ -153,7 +207,7 @@ func (c *Checker) makeRoom(ctx context.Context, bar int, extra uint64) bool {
 	}
 
 	// What nothing pins goes before anything that is pinned.
-	if c.collectDue() {
+	if c.released.Swap(false) || c.collectDue() {
 		if short = c.reclaim(ctx, extra); short == 0 {
 			return true
 		}
@@ -169,17 +223,14 @@ func (c *Checker) canGiveUp() bool {
 	return c.makeRoomEnabled && c.unpinEnabled && !c.dryRun && c.collect.Load() != nil
 }
 
-// collectReleased frees the space of surplus copies that were unpinned
-// with a threshold. Until then the repo is as full as before, and the node
-// would go on releasing.
+// collectReleased frees the space of what was let go, at once above the storage
+// limit. With a threshold the node would go on releasing until then, since the
+// repo is as full as before.
 func (c *Checker) collectReleased(ctx context.Context) {
-	c.roomMu.Lock()
-	defer c.roomMu.Unlock()
-
-	if c.unpinThreshold == 0 || !c.collectDue() || !c.released.Swap(false) {
-		return
+	due := c.unpinThreshold > 0 && c.collectDue() || c.shortBy(ctx, 0) > 0
+	if due && c.released.Swap(false) {
+		c.reclaim(ctx, 0)
 	}
-	c.reclaim(ctx, 0)
 }
 
 // collectDue spaces out the collecting of garbage, which walks every pin.
@@ -212,7 +263,7 @@ func (c *Checker) giveUp(ctx context.Context, bar int, short uint64) bool {
 		if sum >= short || c.standing(&rec) >= bar {
 			break
 		}
-		size, err := c.pins.Size(ctx, rec.Cid)
+		size, err := c.size(ctx, rec.Cid)
 		if err != nil {
 			log.Warnw("failed to size held content", "cid", rec.Cid, "error", err)
 			continue
@@ -227,6 +278,19 @@ func (c *Checker) giveUp(ctx context.Context, bar int, short uint64) bool {
 		c.letGo(ctx, &going[i])
 	}
 	return true
+}
+
+// size returns what held content takes up, which its links may misstate.
+func (c *Checker) size(ctx context.Context, target cid.Cid) (uint64, error) {
+	if size, known := c.sizes[target]; known {
+		return size, nil
+	}
+	size, _, err := c.pins.Measure(ctx, target)
+	if err != nil {
+		return 0, err
+	}
+	c.sizes[target] = size
+	return size, nil
 }
 
 // letGo unpins rec to make room. Its registration stays, so the node takes

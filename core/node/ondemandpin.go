@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"github.com/dustin/go-humanize"
@@ -23,20 +24,22 @@ import (
 // pinIdleTimeout cancels a pin when no new blocks arrive for this long.
 const pinIdleTimeout = 2 * time.Minute
 
+const pinReportInterval = time.Second
+
 type kuboPinService struct {
 	pinner pin.Pinner
 	dag    format.DAGService
 	bs     blockstore.GCBlockstore
 }
 
-func (s *kuboPinService) Pin(ctx context.Context, c cid.Cid, name string) error {
+func (s *kuboPinService) Pin(ctx context.Context, c cid.Cid, name string, report func(seen uint64)) error {
 	defer s.bs.PinLock(ctx).Unlock(ctx)
 
 	node, err := s.fetchRoot(ctx, c)
 	if err != nil {
 		return err
 	}
-	if err := s.pinDAG(ctx, node, name); err != nil {
+	if err := s.pinDAG(ctx, node, name, report); err != nil {
 		return err
 	}
 	return s.pinner.Flush(ctx)
@@ -49,31 +52,35 @@ func (s *kuboPinService) fetchRoot(ctx context.Context, c cid.Cid) (format.Node,
 }
 
 // pinDAG recursively pins the DAG rooted at node.
-// A background goroutine monitors block-fetching progress and cancels the operation if no new blocks arrive within pinIdleTimeout.
-func (s *kuboPinService) pinDAG(ctx context.Context, node format.Node, name string) error {
+// A background goroutine reports the block-fetching progress and cancels the operation if no new blocks arrive within pinIdleTimeout.
+func (s *kuboPinService) pinDAG(ctx context.Context, node format.Node, name string, report func(seen uint64)) error {
 	tracker := new(merkledag.ProgressTracker)
 	trackerCtx := tracker.DeriveContext(ctx)
 	pinCtx, cancel := context.WithCancel(trackerCtx)
 	defer cancel()
 
-	go watchPinProgress(pinCtx, cancel, tracker, pinIdleTimeout)
-	return s.pinner.Pin(pinCtx, node, true, name)
+	go watchPinProgress(pinCtx, cancel, tracker, report)
+	err := s.pinner.Pin(pinCtx, node, true, name)
+	report(tracker.ProgressStat().Bytes)
+	return err
 }
 
-func watchPinProgress(ctx context.Context, cancel context.CancelFunc, tracker *merkledag.ProgressTracker, timeout time.Duration) {
+func watchPinProgress(ctx context.Context, cancel context.CancelFunc, tracker *merkledag.ProgressTracker, report func(seen uint64)) {
 	var last int
 	lastProgress := time.Now()
-	ticker := time.NewTicker(10 * time.Second)
+	ticker := time.NewTicker(pinReportInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if cur := tracker.Value(); cur != last {
-				last = cur
+			stat := tracker.ProgressStat()
+			report(stat.Bytes)
+			if stat.Nodes != last {
+				last = stat.Nodes
 				lastProgress = time.Now()
-			} else if time.Since(lastProgress) >= timeout {
+			} else if time.Since(lastProgress) >= pinIdleTimeout {
 				cancel()
 				return
 			}
@@ -94,63 +101,53 @@ func (s *kuboPinService) Held(ctx context.Context, name string) (*cid.Set, error
 	return ondemandpin.PinsNamed(ctx, s.pinner, name)
 }
 
-func (s *kuboPinService) Size(ctx context.Context, c cid.Cid) (uint64, error) {
-	root, err := s.fetchRoot(ctx, c)
+func (s *kuboPinService) Measure(ctx context.Context, c cid.Cid) (here, missing uint64, err error) {
+	had, err := s.bs.Has(ctx, c)
 	if err != nil {
-		return 0, err
-	}
-	return root.Size()
-}
-
-func (s *kuboPinService) Missing(ctx context.Context, c cid.Cid) (uint64, error) {
-	here, err := s.bs.Has(ctx, c)
-	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	root, err := s.fetchRoot(ctx, c)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	missing, err := s.missingBelow(ctx, root, cid.NewSet())
-	if err != nil {
-		return 0, err
+	if size := uint64(len(root.RawData())); had {
+		here = size
+	} else {
+		missing = size
 	}
-	if !here {
-		missing += uint64(len(root.RawData()))
-	}
-	return missing, nil
-}
 
-// missingBelow adds up the sizes of the links below node that lead to blocks
-// this node does not have. A link states the size of all that is below it.
-func (s *kuboPinService) missingBelow(ctx context.Context, node format.Node, seen *cid.Set) (uint64, error) {
-	var missing uint64
-	for _, link := range node.Links() {
-		if !seen.Visit(link.Cid) {
-			continue
+	seen := cid.NewSet()
+	var walk func(format.Node) error
+	walk = func(node format.Node) error {
+		for _, link := range node.Links() {
+			if !seen.Visit(link.Cid) {
+				continue
+			}
+			size, err := s.bs.GetSize(ctx, link.Cid)
+			if format.IsNotFound(err) {
+				// a link can state any size, the sum must not overflow
+				missing += min(link.Size, math.MaxInt64-missing)
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			here += uint64(size)
+			if link.Cid.Type() == cid.Raw {
+				continue // a leaf
+			}
+			child, err := s.dag.Get(ctx, link.Cid)
+			if err != nil {
+				return err
+			}
+			if err := walk(child); err != nil {
+				return err
+			}
 		}
-		has, err := s.bs.Has(ctx, link.Cid)
-		if err != nil {
-			return 0, err
-		}
-		if !has {
-			missing += link.Size
-			continue
-		}
-		if link.Cid.Type() == cid.Raw {
-			continue // a leaf
-		}
-		child, err := s.dag.Get(ctx, link.Cid)
-		if err != nil {
-			return 0, err
-		}
-		below, err := s.missingBelow(ctx, child, seen)
-		if err != nil {
-			return 0, err
-		}
-		missing += below
+		return nil
 	}
-	return missing, nil
+	err = walk(root)
+	return here, missing, err
 }
 
 func (s *kuboPinService) PinOwnership(ctx context.Context, c cid.Cid, onDemandName string) (ondemandpin.PinOwnership, error) {
