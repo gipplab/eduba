@@ -1,4 +1,4 @@
-# Builds the Eduba downloads, starts each one on its own platform and
+# Tests Eduba, builds the downloads, starts each one on its own platform and
 # publishes them as a release. Started by hand from the Actions tab.
 name: Eduba Build
 
@@ -18,6 +18,9 @@ defaults:
     shell: bash
 
 jobs:
+  test:
+    uses: ./.github/workflows/eduba-test.yml
+
   build:
     strategy:
       matrix:
@@ -81,7 +84,7 @@ jobs:
 
   release:
     if: inputs.release
-    needs: [build, start]
+    needs: [test, build, start]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

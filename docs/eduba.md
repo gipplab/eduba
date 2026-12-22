@@ -100,8 +100,8 @@ A click on a file then leads to the gateway under the address the UI was opened 
 - Trust in selected collaborators, see below: `ipfs eduba trust`. It extends a collaboration to the files that node took from others.
 - An invite code, see below: `ipfs eduba invite`. With it this node collaborates with everyone who accepts it.
 - The launcher `bin/eduba`, with `bin/eduba.cmd` for a download on Windows. In a download it opens the UI in the browser, see [`EDUBA_BROWSER`](environment-variables.md#eduba_browser).
-- Downloads for macOS, Linux and Windows, see the [README](../README.md#install). `bin/eduba-dist` packs them. The workflow `.github/workflows/eduba-build.yml`, started by hand in the Actions tab, builds them, starts each one on its own platform and publishes them as a release.
-- An image for Docker, see [above](#docker). The workflow `.github/workflows/eduba-docker.yml`, started by hand in the Actions tab, builds it, starts it once and publishes it as `ghcr.io/gipplab/eduba`.
+- Downloads for macOS, Linux and Windows, see the [README](../README.md#install). `bin/eduba-dist` packs them. The workflow `.github/workflows/eduba-build.yml`, started by hand in the Actions tab, builds them, starts each one on its own platform and publishes them as a release. It does not publish when a test in `.github/workflows/eduba-test.yml` fails.
+- An image for Docker, see [above](#docker). The workflow `.github/workflows/eduba-docker.yml`, started by hand in the Actions tab, runs the same tests, builds it, starts it once and publishes it as `ghcr.io/gipplab/eduba`.
 
 ## How the UI maps to the node
 

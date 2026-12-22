@@ -1,5 +1,5 @@
-# Builds the Eduba image for Docker, starts it once and publishes it on the
-# registry of GitHub. Started by hand from the Actions tab.
+# Tests Eduba, builds the image for Docker, starts it once and publishes it on
+# the registry of GitHub. Started by hand from the Actions tab.
 name: Eduba Docker
 
 on:
@@ -14,7 +14,11 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    uses: ./.github/workflows/eduba-test.yml
+
   image:
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
