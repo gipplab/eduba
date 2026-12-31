@@ -1,5 +1,5 @@
-import { api, stream, upload } from './api.js'
-import { $, el, icon, action, copier, copy, copyOnClick, ask, askName } from './dom.js'
+import { api, limit, stream, upload } from './api.js'
+import { $, el, icon, action, copier, copy, copyOnClick, redraw, ask, askName } from './dom.js'
 import { gatewayURL, parseLink, shareLink } from './links.js'
 
 const LIVE_TTL = 2 * 60 * 1000
@@ -14,7 +14,7 @@ const live = new Map() // Cid -> other copies found by "Check now", kept for LIV
 const more = new Map() // Cid -> other copies of a file that has just enough, counted for this page
 const asked = new Map() // Cid -> when this page last asked for that count
 const folders = new Map() // Cid -> true for a folder, once the node has looked
-const opened = new Set() // paths of the folders that are expanded
+const opened = new Set() // places of the folders and nodes that are expanded
 const listings = new Map() // path -> entries, or the error from reading them
 const shown = new Map() // list -> how many of its entries are drawn, once "Show more" added some
 const nodes = new Map() // peer ID -> what that node publishes: its Name and Files
@@ -95,6 +95,7 @@ function openLink (path, name) {
   open.href = `${gateway}${encoded}?filename=${encodeURIComponent(name)}`
   open.target = '_blank'
   open.rel = 'noopener'
+  open.dataset.key = 'name'
   open.append(icon('file'), name)
   return open
 }
@@ -159,9 +160,11 @@ function rest (list, total, depth) {
   if (total <= SIZES[0]) return []
   const part = Math.min(upTo(list), total)
   const tr = noteRow(`${part.toLocaleString()} of ${total.toLocaleString()}`, depth)
+  tr.dataset.key = `rest of ${list}`
   if (part < total) {
     const button = el('button', '', 'Show more')
     button.type = 'button'
+    button.dataset.key = 'more'
     button.onclick = () => {
       shown.set(list, part + step)
       draw()
@@ -179,6 +182,7 @@ function sizes () {
   for (const size of SIZES) {
     const button = el('button', '', size)
     button.type = 'button'
+    button.dataset.key = size
     button.ariaPressed = size === step
     button.onclick = () => {
       step = size
@@ -210,22 +214,29 @@ function drawn () {
   return matching().slice(0, upTo(OWN))
 }
 
+// Where an entry is listed. The own files and those of other nodes can hold the
+// same folder, and it opens only in the list it was clicked in.
+function place (list, path) {
+  return `${list} ${path}`
+}
+
 // A button that opens and closes what key stands for: a folder or a node.
 function opener (kind, label, key, onClick) {
   const button = el('button')
   button.type = 'button'
+  button.dataset.key = 'name'
   button.ariaExpanded = opened.has(key)
-  button.onclick = () => onClick(key)
+  button.onclick = onClick
   button.append(icon(kind), label)
   return button
 }
 
 // A click on the name opens the entry: a folder in place, a file in the
 // browser, if the gateway is in reach.
-function nameCell (path, name, folder, depth) {
+function nameCell (list, path, name, folder, depth) {
   const td = el('td', 'name')
   td.style.setProperty('--depth', depth)
-  if (folder) td.append(opener('folder', name, path, toggle))
+  if (folder) td.append(opener('folder', name, place(list, path), () => toggle(list, path)))
   else if (gateway) td.append(openLink(path, name))
   else td.append(icon('file'), name)
   return td
@@ -240,6 +251,7 @@ function sourceCell (file) {
   if (!id) return td
   const button = el('button', 'named', file.Origin ? `${called(id)} via ${called(file.From)}` : called(id))
   button.type = 'button'
+  button.dataset.key = 'source'
   button.title = `Copy peer ID ${id}`
   copyOnClick(button, () => id)
   td.append(button)
@@ -250,8 +262,8 @@ function row (file) {
   const view = describe(file)
   const path = `/ipfs/${file.Cid}`
   const folder = folders.get(file.Cid)
-  // what was taken from another node stands out from what was added here
   const tr = el('tr', file.From ? 'taken' : '')
+  tr.dataset.key = place(OWN, path)
 
   const count = el('td')
   count.append(copies(view))
@@ -262,27 +274,31 @@ function row (file) {
   remove.onclick = () => removeFile(file, view)
   actions.append(remove)
 
-  tr.append(nameCell(path, view.name, folder, 0), sourceCell(file), count, actions)
-  return folder && opened.has(path) ? [tr, ...inside(path, 1)] : [tr]
+  tr.append(nameCell(OWN, path, view.name, folder, 0), sourceCell(file), count, actions)
+  return [tr, ...inside(OWN, path, 1)]
 }
 
-function inside (path, depth) {
+// The rows of a folder, if it is open. yours says that it was added here, and
+// so was everything in it.
+function inside (list, path, depth, yours) {
+  if (!opened.has(place(list, path))) return []
   const listing = listings.get(path)
   if (!Array.isArray(listing)) {
     return [noteRow(listing ? 'could not open this folder' : 'opening...', depth)]
   }
 
   const rows = []
-  for (const entry of listing.slice(0, upTo(path))) {
+  for (const entry of listing.slice(0, upTo(place(list, path)))) {
     const child = `${path}/${entry.Name}`
     const folder = entry.Type === 1
-    const tr = el('tr', 'inside')
+    const mine = list !== OWN && (yours || addedHere(kept.get(entry.Hash)))
+    const tr = el('tr', mine ? 'inside yours' : 'inside')
+    tr.dataset.key = place(list, child)
     const note = el('td', 'note', folder ? '' : size(entry.Size))
-    tr.append(nameCell(child, entry.Name, folder, depth), note, links(child, entry.Hash))
-    rows.push(tr)
-    if (folder && opened.has(child)) rows.push(...inside(child, depth + 1))
+    tr.append(nameCell(list, child, entry.Name, folder, depth), note, links(child, entry.Hash))
+    rows.push(tr, ...inside(list, child, depth + 1, mine))
   }
-  return [...rows, ...rest(path, listing.length, depth)]
+  return [...rows, ...rest(place(list, path), listing.length, depth)]
 }
 
 // The name a node gives itself, which may be none.
@@ -317,6 +333,11 @@ function nodeName (id) {
   return name ? `${name} (${tail(id)})` : called(id)
 }
 
+// Whether an own file was added here, and not taken from another node.
+function addedHere (file) {
+  return Boolean(file) && !file.From
+}
+
 // The nodes that are listed: the collaborators, the added ones, then the others that were found.
 function known () {
   return new Set([...collaborators, ...peers, ...nodes.keys()])
@@ -326,17 +347,18 @@ function known () {
 function nodeRow (id) {
   const listed = nodes.get(id)?.Files || []
   const joined = collaborators.has(id)
-  const tr = el('tr', joined ? 'joined' : '')
+  const tr = el('tr')
+  tr.dataset.key = id
 
   const td = el('td', 'name')
-  const button = opener('node', nodeName(id), id, toggleNode)
+  const button = opener('node', nodeName(id), id, () => toggleNode(id))
   button.title = id
   td.append(button)
 
   // a folder is one entry however much it holds, so the count names CIDs, not files
   const notes = [nodes.has(id) ? `${listed.length.toLocaleString()} ${listed.length === 1 ? 'CID' : 'CIDs'}` : 'not reached']
-  const yours = listed.filter((file) => file.From === self).length
-  if (yours > 0) notes.push(`${yours} of yours`)
+  const yours = listed.filter((file) => addedHere(kept.get(file.Cid))).length
+  if (yours > 0) notes.push(`${yours.toLocaleString()} of your ${files.filter(addedHere).length.toLocaleString()}`)
   const further = trusted.has(id)
   if (joined) notes.unshift(further ? 'trusted' : 'collaborating')
 
@@ -371,12 +393,13 @@ function offered (id, file) {
   const path = `/ipfs/${file.Cid}`
   const folder = folders.get(file.Cid)
   const own = kept.get(file.Cid)
+  const yours = addedHere(own)
   const left = blocked.has(file.Cid)
-  // a file that was taken from another node looks here as it does in the own files
-  const tr = el('tr', own?.From ? 'inside taken' : 'inside')
+  const tr = el('tr', yours ? 'inside offered yours' : 'inside offered')
+  tr.dataset.key = place(id, path)
 
   let note = ''
-  if (own) note = 'in your files'
+  if (own) note = yours ? 'added by you' : 'in your files'
   else if (left) note = 'removed by you'
   else if (file.From) note = `from ${nodeName(file.From)}`
 
@@ -387,17 +410,15 @@ function offered (id, file) {
     actions.append(take)
   }
 
-  tr.append(nameCell(path, name, folder, 1), el('td', 'note', note), actions)
-  return folder && opened.has(path) ? [tr, ...inside(path, 2)] : [tr]
+  tr.append(nameCell(id, path, name, folder, 1), el('td', 'note', note), actions)
+  return [tr, ...inside(id, path, 2, yours)]
 }
 
-async function toggle (path) {
-  if (opened.delete(path)) {
-    // a folder that could not be read is read again when it is opened next
-    if (!Array.isArray(listings.get(path))) listings.delete(path)
-    return draw()
-  }
-  opened.add(path)
+async function toggle (list, path) {
+  if (opened.delete(place(list, path))) return draw()
+  opened.add(place(list, path))
+  // a folder that could not be read is read again when it is opened next
+  if (!Array.isArray(listings.get(path))) listings.delete(path)
   draw()
   if (listings.has(path)) return
   try {
@@ -439,11 +460,11 @@ function draw () {
   const found = matching()
   const rows = found.slice(0, upTo(OWN)).flatMap(row)
   if (wanted && found.length === 0) rows.push(noteRow('no file found', 0))
-  $('files').replaceChildren(...rows, ...rest(OWN, found.length, 0))
+  redraw($('files'), [...rows, ...rest(OWN, found.length, 0)])
   $('filter').hidden = files.length <= SIZES[0] && !wanted
   $('list').hidden = files.length === 0
   $('empty').hidden = files.length > 0
-  $('found').replaceChildren(...[...known()].flatMap(nodeRow))
+  redraw($('found'), [...known()].flatMap(nodeRow))
 }
 
 function banner (text) {
@@ -745,7 +766,7 @@ async function countMore () {
   counting = false
 }
 
-// Runs every few seconds. An unchanged list is not drawn again, which would lose the focus.
+// Runs every few seconds, and draws the list only if it changed.
 let listed = ''
 async function refresh () {
   let answer
@@ -765,15 +786,23 @@ async function refresh () {
   countMore()
 }
 
-async function readNode (id) {
-  const [state] = await api('eduba/show', { arg: id, timeout: '60s' })
+async function readNode (id, timeout) {
+  const [state] = await api('eduba/show', { arg: id, timeout })
   nodes.set(id, state)
   draw()
 }
 
-// Any peer can pin the marker. One is listed as a node once its files can be read.
-function look (id) {
-  readNode(id).catch(() => {})
+// Any peer can pin the marker. One is listed as a node once its files can be
+// read. Most of those that take long are out of reach, so they wait for a second
+// try in a queue of their own and do not hold up the others.
+const readSoon = limit(2, (id) => readNode(id, '3s'))
+const readLate = limit(2, (id) => readNode(id, '60s'))
+const reading = new Set() // peer IDs that are in one of the queues
+async function look (id) {
+  if (reading.has(id)) return
+  reading.add(id)
+  await readSoon(id).catch(() => readLate(id)).catch(() => {})
+  reading.delete(id)
 }
 
 async function findNodes () {
@@ -936,7 +965,7 @@ $('add-peer').onsubmit = async (e) => {
   opened.add(id)
   $('peer').value = ''
   draw()
-  look(id)
+  readNode(id, '60s').catch(() => {})
 }
 
 copyOnClick($('name'), () => self)

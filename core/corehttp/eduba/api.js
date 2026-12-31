@@ -22,6 +22,23 @@ export async function stream (cmd, onValue) {
   }
 }
 
+// Lets at most size calls of fn run at a time, the others wait for their turn.
+// A browser sends only six requests to the node side by side.
+export function limit (size, fn) {
+  const waiting = []
+  let running = 0
+  return async (...args) => {
+    if (running < size) running++
+    else await new Promise((resolve) => waiting.push(resolve))
+    try {
+      return await fn(...args)
+    } finally {
+      if (waiting.length > 0) waiting.shift()()
+      else running--
+    }
+  }
+}
+
 // Sends files with their paths, so the node rebuilds the folders.
 // fetch has no upload progress.
 export function upload (parts, onProgress) {

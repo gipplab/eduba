@@ -38,6 +38,7 @@ export function icon (name) {
 export function action (name, label) {
   const button = el('button', 'icon')
   button.type = 'button'
+  button.dataset.key = name
   button.title = label
   button.ariaLabel = label
   button.append(icon(name))
@@ -78,6 +79,24 @@ export function copier (name, label, text) {
   button.append(icon('done'))
   copyOnClick(button, text)
   return button
+}
+
+// Replaces the rows of a list and keeps the keyboard focus. Rows and the
+// controls in them are recognised by the key in their dataset. If the control is
+// gone, the focus goes to its row, or to the row that took its place.
+export function redraw (list, rows) {
+  const control = list.contains(document.activeElement) ? document.activeElement : undefined
+  const before = control?.closest('tr')
+  const index = [...list.rows].indexOf(before)
+  list.replaceChildren(...rows)
+  if (!before) return
+
+  const row = rows.find((tr) => tr.dataset.key === before.dataset.key)
+  const again = [...row?.querySelectorAll('[data-key]') ?? []].find((other) => other.dataset.key === control.dataset.key)
+  const next = again ?? row ?? rows[Math.min(index, rows.length - 1)]
+  if (!next) return
+  if (!again) next.tabIndex = -1
+  next.focus({ preventScroll: true })
 }
 
 // Asks in a dialog. A choice is a value, a label and whether it is hard to undo.

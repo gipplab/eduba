@@ -6,8 +6,8 @@
   --ink: #e6ebf5;
   --dim: #8b97b8;
   --lapis: #1b3a7a;
-  --gold: #d9a441;
-  --link: #5fd4d0;
+  --gold: #d9a441; /* the brand, adding files, and a copy that is still needed: nothing else */
+  --link: #5fd4d0; /* what can be clicked, and the focus */
   --here: #f0743e;
   --lost: #ff8a8a;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -51,8 +51,7 @@ header img { display: block; height: 12px; margin-top: 3px; }
 /* the title stays on the left, what follows it goes to the right */
 header .wrap > div { margin-right: auto; }
 
-#invisible { color: var(--gold); font: 12px var(--mono); }
-#node { font: 12px var(--mono); }
+#invisible, #node { font: 12px var(--mono); }
 #node.down { color: var(--lost); }
 #add {
   padding: 4px 12px;
@@ -76,7 +75,7 @@ button, input {
 button { cursor: pointer; white-space: nowrap; }
 button:hover { border-color: var(--ink); }
 button:disabled { color: var(--dim); cursor: default; }
-:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 
 #banner { margin-bottom: 20px; color: var(--lost); }
 #filter { display: block; width: 100%; margin-top: 14px; background: var(--night); }
@@ -116,9 +115,12 @@ td:last-child { padding-right: 0; }
 .name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .name svg { margin-right: 7px; vertical-align: -3px; }
 .name button, .named, .wide button { padding: 0; border: 0; background: none; font-weight: inherit; }
+/* a button is cut off as a whole, so it shortens its text itself */
+.name button { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .name a { color: inherit; text-decoration: none; }
 .name button:hover, .name a:hover, .named:hover, .wide button:hover { text-decoration: underline; }
-.joined .name, .taken .name { color: var(--gold); }
+/* in the colour of this device, and filled, to be told apart without the colour too */
+.yours .name svg { fill: var(--here); stroke: var(--here); }
 .note { color: var(--dim); }
 .source { min-width: 0; }
 
@@ -126,6 +128,8 @@ td:last-child { padding-right: 0; }
    notice of that is a line without height above the name, shown in its place. */
 .named { display: block; max-width: 100%; overflow: hidden; color: var(--dim); text-align: left; text-overflow: ellipsis; }
 .named::before { content: "Peer ID copied"; display: none; height: 0; color: var(--dim); }
+/* what was taken from another node stands out by the name of that node */
+.taken .named { color: var(--ink); }
 .named.copied { color: transparent; }
 .named.copied::before { display: block; }
 
@@ -153,7 +157,7 @@ td:last-child { padding-right: 0; }
 .icon { display: inline-flex; padding: 5px; border: 0; background: none; color: var(--link); }
 .icon:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .icon.quiet { color: var(--dim); }
-.icon[aria-pressed="true"] { color: var(--gold); }
+.icon[aria-pressed="true"] { background: color-mix(in srgb, var(--link) 22%, transparent); }
 /* an icon that copies has a tick as its second icon and shows one of the two */
 .icon:not(.copied) svg + svg, .icon.copied svg:first-child { display: none; }
 
@@ -205,21 +209,21 @@ h2 { margin: 0 8px 0 0; color: var(--dim); text-transform: uppercase; }
 
 /* the name of this node and what changes it */
 .self { display: flex; align-items: center; min-width: 0; }
-.self .icon { padding: 5px 2px; }
 
 /* The other nodes are set apart from this one on a panel in the colour of
-   the header. The panel reaches a little past the column on both sides, so
-   that what is on it stays in line with the rest of the page. What is dim or
-   ruled is lighter there, to be seen on it. */
+   the dialogs, which is quiet enough to leave the first look to the own files.
+   The panel reaches a little past the column on both sides, so that what is on
+   it stays in line with the rest of the page. What is ruled is lighter there,
+   to be seen on it. */
 .others { --reach: 12px; padding: 0 calc(var(--margin) - var(--reach)) 64px; }
 .others .wrap {
   max-width: calc(var(--column) - 2 * (var(--margin) - var(--reach)));
   padding: 20px var(--reach) 9px;
   border-radius: 3px;
-  background: var(--lapis);
-  --rule: #3c5aa0;
-  --dim: #aab6d6;
+  background: var(--field);
+  --rule: #2b3c6c;
 }
+.others form button { background: var(--night); }
 .others tr:last-child { border-bottom: 0; }
 #peer { flex: 1 1 220px; min-width: 0; background: var(--night); font-family: var(--mono); font-size: 13px; }
 
@@ -227,7 +231,8 @@ dialog { max-width: calc(100vw - 32px); padding: 0; border: 1px solid var(--rule
 dialog::backdrop { background: rgb(0 0 0 / 60%); }
 
 #add-dialog { width: 360px; }
-#add-dialog > div { display: grid; gap: 14px; padding: 16px; }
+/* the column may get narrower than the link field would like to be */
+#add-dialog > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 16px; }
 #drop { display: grid; justify-items: center; gap: 12px; padding: 24px 16px 16px; border: 1px dashed var(--rule); border-radius: 3px; color: var(--dim); }
 body.dropping #drop { border-color: var(--gold); color: var(--ink); }
 #drop div { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
@@ -246,6 +251,11 @@ body.dropping #drop { border-color: var(--gold); color: var(--ink); }
 .naming .choices { flex-direction: row-reverse; justify-content: flex-start; margin-top: 10px; }
 .risky { border-color: var(--lost); color: var(--lost); }
 
+/* a finger needs more room than a pointer */
+@media (pointer: coarse) {
+  .icon { padding: 10px; }
+}
+
 @media (max-width: 680px) {
   #node { order: 1; flex-basis: 100%; margin: 6px 0 0; }
 
@@ -259,4 +269,13 @@ body.dropping #drop { border-color: var(--gold); color: var(--ink); }
   .inside td:empty { display: none; }
   .inside .name { grid-column: auto; }
   .inside .actions { grid-column: 3; }
+
+  /* the note on a node can be longer than the line */
+  #found tr:not(.inside) .note { white-space: normal; }
+
+  /* the note on a file of another node goes below the name, which needs the room */
+  tr.offered { grid-template-columns: 1fr auto; gap: 0 12px; }
+  .offered .name { padding-bottom: 0; }
+  .offered .note { grid-area: 2 / 1; padding-top: 0; padding-left: 46px; }
+  .offered .actions { grid-area: 1 / 2 / span 2; }
 }
