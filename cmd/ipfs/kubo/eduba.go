@@ -28,7 +28,7 @@ func startEduba(cctx *oldcmds.Context, node *core.IpfsNode) error {
 		return cfg.Eduba
 	}
 	ds := node.Repo.Datastore()
-	indexer, err := eduba.NewIndexer(api, node.OnDemandPinStore, ds, settings)
+	indexer, err := eduba.NewIndexer(api, node.OnDemandPinStore, ds, settings, node.IsOnline)
 	if err != nil {
 		return err
 	}

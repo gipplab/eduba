@@ -6,6 +6,11 @@ import "time"
 // that left, as the grace period of on-demand pinning does.
 const DefaultEdubaDropDelay = 72 * time.Hour
 
+const (
+	DefaultEdubaAIEndpoint = "https://generativelanguage.googleapis.com"
+	DefaultEdubaAIModel    = "gemini-3.5-flash-lite"
+)
+
 // Eduba configures what an Eduba node shows to other nodes, and how it
 // follows the ones it collaborates with.
 type Eduba struct {
@@ -27,4 +32,17 @@ type Eduba struct {
 	// Search lists the single files behind what this node added, also the
 	// ones inside folders, so that other nodes find them by name.
 	Search Flag `json:",omitempty"`
+
+	// AI is asked for the title and keywords of files, once it has a key.
+	AI EdubaAI `json:",omitzero"`
+}
+
+// EdubaAI is the service that describes files. It is off without a key, which
+// is not part of the config: 'ipfs eduba ai set' stores it.
+type EdubaAI struct {
+	// Endpoint is the address of a service that speaks the Gemini API.
+	Endpoint *OptionalString `json:",omitempty"`
+
+	// Model is the name of the model to ask.
+	Model *OptionalString `json:",omitempty"`
 }

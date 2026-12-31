@@ -94,11 +94,15 @@ func NewState(alias string, records []ondemandpin.Record) State {
 }
 
 func trimAlias(alias string) string {
-	alias = strings.TrimSpace(alias)
-	if chars := []rune(alias); len(chars) > maxAliasLength {
-		return string(chars[:maxAliasLength])
+	return truncate(strings.TrimSpace(alias), maxAliasLength)
+}
+
+// truncate counts in characters.
+func truncate(text string, limit int) string {
+	if chars := []rune(text); len(chars) > limit {
+		return string(chars[:limit])
 	}
-	return alias
+	return text
 }
 
 // Read fetches the state that the node id publishes.

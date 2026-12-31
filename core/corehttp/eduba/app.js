@@ -1,5 +1,5 @@
-import { api, limit, stream, upload } from './api.js'
-import { $, el, icon, action, copier, copy, copyOnClick, redraw, ask, askName } from './dom.js'
+import { api, limit, send, stream, upload } from './api.js'
+import { $, el, icon, action, copier, copy, copyOnClick, redraw, openDialog, ask, askName } from './dom.js'
 import { gatewayURL, parseLink, shareLink } from './links.js'
 
 const LIVE_TTL = 2 * 60 * 1000
@@ -9,6 +9,7 @@ const SIZES = [10, 20, 50, 100] // entries a list can show at a time, the first 
 const SIZE_KEY = 'per-page' // where the browser keeps that choice
 const TAIL = 6 // characters of an ID that are enough to tell it from others
 const INDEX_TTL = 2 * 60 * 1000
+const GOOGLE = 'generativelanguage.googleapis.com'
 const OWN = 'own' // names the list of the own files, as a peer ID or a path names another
 const RESULTS = 'results' // names the list of what the search finds beyond them
 const INVITE = /^eduba1[a-z2-7]+$/i // an invite code, which a peer ID never looks like
@@ -206,17 +207,19 @@ const byName = new Intl.Collator(undefined, { numeric: true })
 function catalog () {
   if (entries) return entries
   const found = new Map()
-  const add = (id, { Cid, Name = '', Folder = '' }) => {
-    const entry = found.get(Cid) ?? { Cid, Name, Folder, text: '', holders: new Set() }
+  const add = (id, { Cid, Name = '', Folder = '', Title = '', Keywords = [] }) => {
+    const entry = found.get(Cid) ?? { Cid, Name, Folder, Title, Keywords, text: '', holders: new Set() }
     entry.Name ||= Name
-    entry.text += ` ${Name}`.toLowerCase()
+    entry.Title ||= Title
+    if (entry.Keywords.length === 0) entry.Keywords = Keywords
+    entry.text += ` ${Name} ${Title} ${Keywords.join(' ')}`.toLowerCase()
     entry.holders.add(id)
     found.set(Cid, entry)
   }
   for (const id of [OWN, ...nodes.keys()]) for (const file of indexes.get(id)?.files ?? []) add(id, file)
   for (const [id, { Files }] of nodes) for (const file of Files) add(id, file)
   entries = new Map([...found].sort(([, a], [, b]) =>
-    b.holders.has(OWN) - a.holders.has(OWN) || byName.compare(a.Name, b.Name)))
+    b.holders.has(OWN) - a.holders.has(OWN) || byName.compare(a.Title || a.Name, b.Title || b.Name)))
   return entries
 }
 
@@ -454,14 +457,18 @@ function entryRow (list, cid, { name, note, depth, yours, take }) {
   return [tr, ...inside(list, path, depth + 1, yours)]
 }
 
-// A file that the search found, and where it is.
+// A file that the search found, and where it is. A title says more than a name
+// like "106590.pdf", so it comes first.
 function result (entry) {
   const yours = entry.holders.has(OWN)
   const others = [...entry.holders].filter((id) => id !== OWN)
-  let note = yours ? `in ${entry.Folder}` : nodeName(others[0])
-  if (!yours && others.length > 1) note += ` and ${others.length - 1} more`
+  let where = yours ? `in ${entry.Folder}` : nodeName(others[0])
+  if (!yours && others.length > 1) where += ` and ${others.length - 1} more`
+  const name = title(entry)
+  const note = entry.Title ? `${name} · ${where}` : where
   const take = yours ? undefined : () => takeOn(others[0], entry)
-  const [tr, ...rows] = entryRow(RESULTS, entry.Cid, { name: title(entry), note, depth: 0, yours, take })
+  const [tr, ...rows] = entryRow(RESULTS, entry.Cid, { name: entry.Title || name, note, depth: 0, yours, take })
+  tr.title = entry.Keywords.join(', ')
   tr.cells[1].title = yours || !entry.Folder ? note : `${note} · in ${entry.Folder}`
   return [tr, ...rows]
 }
@@ -830,6 +837,43 @@ async function leave (id) {
   })
 }
 
+// How far the AI is, which is empty without a key.
+function aiProgress ({ Active, Files, Described, NameOnly, Problem }) {
+  if (!Active) return Problem ? `Off: ${Problem}` : ''
+  if (Files === 0) return 'No files described yet.'
+  let text = `${Described.toLocaleString()} of ${Files.toLocaleString()} files have keywords`
+  if (NameOnly > 0) text += `, ${NameOnly.toLocaleString()} only their name`
+  if (Problem) return `${text}. Waiting: ${Problem}`
+  return Described + NameOnly < Files ? `${text}. Working on the rest.` : text
+}
+
+async function showAI () {
+  const [state] = await api('eduba/ai/show')
+  const progress = aiProgress(state)
+  const host = new URL(state.Endpoint).host
+  $('ai').classList.toggle('quiet', !state.Active)
+  $('ai').title = progress ? `AI keywords: ${progress}` : 'AI keywords'
+  $('ai-status').textContent = progress
+  $('ai-status').hidden = !progress
+  $('ai-status').classList.toggle('failed', Boolean(state.Problem))
+  $('ai-remove').hidden = !progress
+  $('ai-key').placeholder = state.Active ? 'Saved. Enter another one to replace it' : ''
+  $('ai-host').textContent = host === GOOGLE ? 'Google' : host
+  $('ai-terms').hidden = host !== GOOGLE
+}
+
+async function setAI () {
+  await showAI()
+  const timer = setInterval(() => showAI().catch(() => {}), 4000)
+  const choice = await openDialog($('ai-dialog'))
+  clearInterval(timer)
+  const key = $('ai-key').value.trim()
+  $('ai-key').value = ''
+  if (choice === 'remove') await change(() => api('eduba/ai/rm'))
+  if (choice === 'save' && key) await change(() => send('eduba/ai/set', key))
+  await showAI()
+}
+
 // Asks the node to count the copies of some files now, up to one more than a file should have.
 async function countNow (some) {
   const cids = some.map((file) => ['arg', file.Cid])
@@ -957,6 +1001,7 @@ async function loadConfig () {
   $('invisible').hidden = Boolean(config.Eduba?.Visible)
   alias = config.Eduba?.Alias || ''
   shareGateway = config.Eduba?.ShareGateway || ''
+  $('ai').hidden = config.Eduba?.Search === false
   showName()
 
   if (!config.Experimental?.OnDemandPinningEnabled) {
@@ -1104,6 +1149,9 @@ $('invite').onclick = async () => {
 $('withdraw').append(icon('remove'))
 $('withdraw').onclick = withdrawInvite
 
+$('ai').append(icon('ai'))
+$('ai').onclick = () => setAI().catch((error) => banner(explain(error)))
+
 $('check').append(icon('refresh'))
 $('check').onclick = checkNow
 
@@ -1143,5 +1191,6 @@ loadConfig().catch(() => {}).finally(() => {
   every(4000, refresh)
   every(15000, nodeStatus)
   every(60000, storage)
+  every(60000, () => showAI().catch(() => {}))
   every(5 * 60000, findNodes)
 })

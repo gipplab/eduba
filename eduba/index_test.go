@@ -16,7 +16,7 @@ import (
 func TestIndexRoundTrip(t *testing.T) {
 	c := cid.MustParse(missingCid)
 	files := []IndexedFile{
-		{Cid: c, Path: "Papers/1.pdf"},
+		{Cid: c, Path: "Papers/1.pdf", Description: Description{Title: "On rain", Keywords: []string{"weather"}}},
 		{Cid: c, Path: "Papers/2.pdf"},
 	}
 	data, err := encodeIndex(files)
@@ -56,6 +56,31 @@ func TestDecodeIndex(t *testing.T) {
 		_, err := decodeIndex(strings.NewReader(`{"Version":1,"Files":[]}`))
 		require.Error(t, err)
 	})
+
+	t.Run("long texts are cut", func(t *testing.T) {
+		text, err := json.Marshal(index{Version: indexVersion, Files: []IndexedFile{{
+			Cid:         cid.MustParse(missingCid),
+			Description: Description{Title: strings.Repeat("x", 2*maxTitleLength)},
+		}}})
+		require.NoError(t, err)
+		files, err := decode(t, string(text))
+		require.NoError(t, err)
+		assert.Len(t, files[0].Title, maxTitleLength)
+	})
+}
+
+func TestTidy(t *testing.T) {
+	said := Description{
+		Title:    strings.Repeat("ä", 2*maxTitleLength),
+		Keywords: []string{"One", "one", "", "  two\n words "},
+	}
+	for i := range 2 * maxKeywords {
+		said.Keywords = append(said.Keywords, fmt.Sprint(i))
+	}
+	tidied := said.tidy()
+	assert.Equal(t, strings.Repeat("ä", maxTitleLength), tidied.Title)
+	assert.Len(t, tidied.Keywords, maxKeywords)
+	assert.Equal(t, []string{"One", "two words", "0"}, tidied.Keywords[:3])
 }
 
 // Other nodes unpack no more than maxStateSize of an index.

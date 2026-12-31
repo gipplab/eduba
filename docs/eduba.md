@@ -99,6 +99,7 @@ A click on a file then leads to the gateway under the address the UI was opened 
 - Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`. A file that a collaborator stops listing waits before it goes: `ipfs eduba unlisted` and [`Eduba.DropDelay`](config.md#edubadropdelay).
 - Trust in selected collaborators, see below: `ipfs eduba trust`. It extends a collaboration to the files that node took from others.
 - An index of the single files behind what a node added, so that others find them by name, see [below](#search): `ipfs eduba index` and [`Eduba.Search`](config.md#edubasearch).
+- Titles and keywords from an AI for that index, see [below](#keywords-from-an-ai): `ipfs eduba ai` and [`Eduba.AI`](config.md#edubaai). It is off until it is given a key.
 - An invite code, see below: `ipfs eduba invite`. With it this node collaborates with everyone who accepts it.
 - The launcher `bin/eduba`, with `bin/eduba.cmd` for a download on Windows. In a download it opens the UI in the browser, see [`EDUBA_BROWSER`](environment-variables.md#eduba_browser).
 - Downloads for macOS, Linux and Windows, see the [README](../README.md#install). `bin/eduba-dist` packs them. The workflow `.github/workflows/eduba-build.yml`, started by hand in the Actions tab, builds them, starts each one on its own platform and publishes them as a release. It does not publish when a test in `.github/workflows/eduba-test.yml` fails.
@@ -115,7 +116,7 @@ A browser leaves out empty folders and follows symbolic links, so a folder that 
 Files added in the UI are added with a pin, which `ipfs pin ondemand add --adopt` hands over to the checker. This node keeps them until it has to make room for files that matter more.
 
 A list shows its first 10 entries, and "Show more" at its end adds as many again. Next to it, "per page" changes that to 20, 50 or 100, which the browser remembers. That holds for the files of this node, for what is in a folder and for the files of another node.
-The field above the list finds files on every node that is listed, see [below](#search).
+The field above the list finds files on every node that is listed, see [below](#search). The star next to it is for the key of an [AI](#keywords-from-an-ai).
 The page asks the node about copies and folders only for the entries it shows, so "Check now" counts the copies of those. It also has the node check them again, `ipfs pin ondemand check`, so that the count stays after the page is loaded anew.
 
 A click on the name of a file opens it through the gateway of this node. A click on a folder shows what it holds.
@@ -143,8 +144,9 @@ Removing a file that a collaborator lists blocks it, `ipfs eduba block add`.
 
 ## Search
 
-The field finds a file by words that are all in its name, by six or more characters of its CID, or by a link to it.
+The field finds a file by words that are all in its name, its title or its keywords, by six or more characters of its CID, or by a link to it.
 The files of this node come first. Below them are the files inside its folders, and what other nodes have. A file that several nodes have is there once.
+A file with a title goes by that, with its name next to it. Its keywords show while the pointer rests on it.
 
 A folder is one entry in the list of a node and says nothing about its files. A visible node therefore publishes an index of all single files it added itself. `ipfs eduba index` shows the index of this node, and `ipfs eduba index <peer ID>` that of another one.
 A search covers the nodes under "Other nodes" that were reached. Of a node without an index it finds only the entries of its list.
@@ -156,6 +158,28 @@ An index holds up to 100,000 files and 8 MB before it is compressed. The files b
 ```console
 $ ipfs config --json Eduba.Search false
 ```
+
+### Keywords from an AI
+
+A name like `106590.pdf` says little. With a key for the Gemini API, a node has an AI give its files a title and keywords, and publishes them in its index. Other nodes need no key to search them.
+The star next to the search field takes the key and shows how far the node is. The commands are `ipfs eduba ai set`, `ipfs eduba ai show` and `ipfs eduba ai rm`. A free key comes from [AI Studio](https://aistudio.google.com/api-keys).
+
+> [!IMPORTANT]
+> With a key, everything that is added to this node is sent to Google. With a free key, Google can use the files to improve its products, and people may read them. Google asks for a paid key when an app is offered to people in the European Economic Area, Switzerland or the United Kingdom. See the [terms](https://ai.google.dev/gemini-api/terms).
+
+There are exceptions:
+
+- Files that were taken from other nodes are not sent.
+- Archives, programs and other bytes of an unknown type are not sent. The node tells the type from the first bytes of a file, not from its name.
+- Files over 20 MB are not sent. Of a text the first 100 KB are.
+- In a folder with an `index.html` only the HTML pages are sent.
+
+A file that is not sent, or that the AI cannot read, is found by its name. Every file is sent once, and again only if the model it was sent to could not read it and [`Eduba.AI.Model`](config.md#edubaaimodel) names another one.
+Up to 10 files share a request, and there is at most one request every 10 seconds. When the free quota is used up, the node waits and tries again after an hour at the latest.
+New keywords are published once all files are done, and every hour until then.
+
+No command and no page shows the key again, and it is sent only to the address that [`Eduba.AI.Endpoint`](config.md#edubaaiendpoint) had when it was entered.
+Removing it stops the node from sending files. The keywords it has stay.
 
 ## How long a copy stays
 

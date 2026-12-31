@@ -78,7 +78,8 @@ button:disabled { color: var(--dim); cursor: default; }
 :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 
 #banner { margin-bottom: 20px; color: var(--lost); }
-#filter { display: block; width: 100%; margin-top: 14px; background: var(--night); }
+#search { display: flex; align-items: center; gap: 6px; margin-top: 14px; }
+#filter { flex: 1; min-width: 0; background: var(--night); }
 #empty { margin-top: 14px; color: var(--dim); }
 
 body.dropping::after {
@@ -250,6 +251,9 @@ body.dropping #drop { border-color: var(--gold); color: var(--ink); }
 #question { margin-bottom: 18px; white-space: pre-line; }
 .naming form { display: grid; gap: 8px; }
 .naming input { background: var(--night); }
+.naming a { color: var(--link); }
+#ai-status.failed { color: var(--lost); }
+#ai-remove { margin-right: auto; }
 .choices { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .naming .choices { flex-direction: row-reverse; justify-content: flex-start; margin-top: 10px; }
 .risky { border-color: var(--lost); color: var(--lost); }

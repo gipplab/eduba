@@ -22,6 +22,7 @@ const ICONS = {
   replicate: 'M3 5.5h4.5L10 8v5.5H3zM6 5.5v-3h4.5L13 5v5.5h-3',
   collaborate: 'M9.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0zM13.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z',
   trust: 'M8.5 5.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM13.5 5.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM11 10.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  ai: 'M7 2.5c.6 3.2 1.8 4.4 5 5-3.2.6-4.4 1.8-5 5-.6-3.2-1.8-4.4-5-5 3.2-.6 4.4-1.8 5-5zM13 11v3M11.5 12.5h3',
   refresh: 'M14.7 3.3v3.6h-3.6M13.2 9.9a5.4 5.4 0 1 1-1.27-5.62l2.77 2.62'
 }
 
@@ -99,32 +100,32 @@ export function redraw (list, rows) {
   next.focus({ preventScroll: true })
 }
 
+// Opens a dialog. Resolves with the value of the button that closed it, which
+// is empty when it was dismissed.
+export function openDialog (dialog) {
+  dialog.returnValue = ''
+  dialog.showModal()
+  return new Promise((resolve) => { dialog.onclose = () => resolve(dialog.returnValue) })
+}
+
 // Asks in a dialog. A choice is a value, a label and whether it is hard to undo.
 // Resolves with the chosen value, which is empty when the dialog is dismissed.
 export function ask (question, choices) {
-  const dialog = $('ask')
   $('question').textContent = question
   $('choices').replaceChildren(...choices.map(([value, label, risky]) => {
     const button = el('button', risky ? 'risky' : '', label)
     button.value = value
     return button
   }))
-  dialog.returnValue = ''
-  return new Promise((resolve) => {
-    dialog.onclose = () => resolve(dialog.returnValue)
-    dialog.showModal()
-  })
+  return openDialog($('ask'))
 }
 
 // Asks for a name in a dialog with one field. Resolves with the name the user
 // gives, or with nothing when the dialog is dismissed.
-export function askName (dialog, suggested) {
+export async function askName (dialog, suggested) {
   const field = dialog.querySelector('input')
   field.value = suggested
-  dialog.returnValue = ''
-  return new Promise((resolve) => {
-    dialog.onclose = () => resolve(dialog.returnValue ? field.value.trim() : undefined)
-    dialog.showModal()
-    field.select()
-  })
+  const closed = openDialog(dialog)
+  field.select()
+  return await closed ? field.value.trim() : undefined
 }

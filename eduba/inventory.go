@@ -5,6 +5,7 @@ import (
 	gopath "path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ipfs/boxo/files"
@@ -24,14 +25,23 @@ const (
 	maxOwnFiles = 100_000
 )
 
+// ownFile is a file that this node added, by itself or in a folder.
+type ownFile struct {
+	cid   cid.Cid
+	path  string // the name of the file, after the folders it is in
+	size  uint64
+	asset bool // belongs to a website and is not one of its pages
+}
+
 // inventory lists the single files behind what this node added itself. It
 // reads the folders again only when the registrations changed.
 type inventory struct {
 	local coreiface.CoreAPI // fetches nothing from other nodes
 	store *ondemandpin.Store
 
+	mu         sync.Mutex
 	registered []File // what files was read from
-	files      []IndexedFile
+	files      []ownFile
 	complete   bool // whether all of the content was on this node
 	readAt     time.Time
 }
@@ -46,7 +56,10 @@ func newInventory(api coreiface.CoreAPI, store *ondemandpin.Store) (*inventory, 
 
 // list returns the files in a fixed order. A CID that is there more than once
 // is listed where it was found first. The caller must not change the result.
-func (v *inventory) list(ctx context.Context) ([]IndexedFile, error) {
+func (v *inventory) list(ctx context.Context) ([]ownFile, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+
 	records, err := v.store.List(ctx)
 	if err != nil {
 		return nil, err
@@ -76,7 +89,7 @@ func (v *inventory) list(ctx context.Context) ([]IndexedFile, error) {
 type walker struct {
 	api   coreiface.CoreAPI
 	seen  *cid.Set
-	files []IndexedFile
+	files []ownFile
 }
 
 // registration lists what is behind a CID that may be a file or a folder.
@@ -88,37 +101,52 @@ func (w *walker) registration(ctx context.Context, file File) error {
 	defer node.Close()
 	name := strings.ReplaceAll(file.Name, "/", " ") // only folders divide a path
 	if _, ok := node.(files.Directory); ok {
-		return w.folder(ctx, file.Cid, name)
+		return w.folder(ctx, file.Cid, name, false)
 	}
-	w.add(IndexedFile{Cid: file.Cid, Path: name})
+	size, err := node.Size()
+	if err != nil {
+		return err
+	}
+	w.add(ownFile{cid: file.Cid, path: name, size: uint64(size)})
 	return nil
 }
 
 // folder lists what it can read, also when it returns an error.
-func (w *walker) folder(ctx context.Context, c cid.Cid, name string) error {
+func (w *walker) folder(ctx context.Context, c cid.Cid, name string, site bool) error {
 	if !w.seen.Visit(c) {
 		return nil
 	}
+	var entries []coreiface.DirEntry
 	var failed error
 	for entry, err := range coreiface.LsIter(ctx, w.api.Unixfs(), path.FromCid(c)) {
 		if err != nil {
-			return err
+			failed = err
+			break
 		}
+		entries = append(entries, entry)
+	}
+	site = site || slices.ContainsFunc(entries, func(e coreiface.DirEntry) bool { return e.Name == "index.html" })
+	for _, entry := range entries {
 		inside := gopath.Join(name, entry.Name)
 		switch entry.Type {
 		case coreiface.TDirectory:
-			if err := w.folder(ctx, entry.Cid, inside); err != nil {
+			if err := w.folder(ctx, entry.Cid, inside, site); err != nil {
 				failed = err
 			}
 		case coreiface.TFile:
-			w.add(IndexedFile{Cid: entry.Cid, Path: inside})
+			w.add(ownFile{cid: entry.Cid, path: inside, size: entry.Size, asset: site && !isPage(entry.Name)})
 		}
 	}
 	return failed
 }
 
-func (w *walker) add(file IndexedFile) {
-	if len(w.files) < maxOwnFiles && w.seen.Visit(file.Cid) {
+func (w *walker) add(file ownFile) {
+	if len(w.files) < maxOwnFiles && w.seen.Visit(file.cid) {
 		w.files = append(w.files, file)
 	}
+}
+
+func isPage(name string) bool {
+	ext := strings.ToLower(gopath.Ext(name))
+	return ext == ".html" || ext == ".htm"
 }

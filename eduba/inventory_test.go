@@ -77,7 +77,8 @@ func listed(t *testing.T, own *inventory) (paths []string) {
 	found, err := own.list(t.Context())
 	require.NoError(t, err)
 	for _, file := range found {
-		paths = append(paths, file.Path)
+		assert.NotZero(t, file.size, file.path)
+		paths = append(paths, file.path)
 	}
 	return paths
 }
@@ -118,4 +119,26 @@ func TestInventory(t *testing.T) {
 		require.NoError(t, own.store.AddFrom(t.Context(), single, "new", ""))
 		assert.Equal(t, []string{"new"}, listed(t, own))
 	})
+}
+
+func TestInventoryOfAWebsite(t *testing.T) {
+	api := newAPI(t)
+	site := addTree(t, api, map[string]string{
+		"index.html":    "<html>home",
+		"about/us.HTML": "<html>us",
+		"js/app.js":     "code",
+		"logo.png":      "logo",
+	})
+	found, err := inventoryOf(t, api, File{Cid: site, Name: "Site"}).list(t.Context())
+	require.NoError(t, err)
+	assets := make(map[string]bool)
+	for _, file := range found {
+		assets[file.path] = file.asset
+	}
+	assert.Equal(t, map[string]bool{
+		"Site/index.html":    false,
+		"Site/about/us.HTML": false,
+		"Site/js/app.js":     true,
+		"Site/logo.png":      true,
+	}, assets)
 }

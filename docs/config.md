@@ -64,6 +64,9 @@ config file at runtime.
     - [`Eduba.ShareGateway`](#edubasharegateway)
     - [`Eduba.DropDelay`](#edubadropdelay)
     - [`Eduba.Search`](#edubasearch)
+    - [`Eduba.AI`](#edubaai)
+      - [`Eduba.AI.Endpoint`](#edubaaiendpoint)
+      - [`Eduba.AI.Model`](#edubaaimodel)
   - [`Experimental`](#experimental)
     - [`Experimental.Libp2pStreamMounting`](#experimentallibp2pstreammounting)
     - [`Experimental.OnDemandPinningEnabled`](#experimentalondemandpinningenabled)
@@ -1369,7 +1372,7 @@ Type: `optionalDuration`
 
 Whether a node with [`Eduba.Visible`](#edubavisible) publishes an index of the single files it added, also those inside folders, so that other nodes find them by name. See [Search](eduba.md#search).
 
-Set it to `false` to withdraw the index:
+Set it to `false` to withdraw the index and to have no files described by an [AI](#edubaai):
 
 ```console
 $ ipfs config --json Eduba.Search false
@@ -1380,6 +1383,28 @@ A change applies within seconds, without a restart.
 Default: `true`
 
 Type: `flag`
+
+### `Eduba.AI`
+
+The service that gives the files in the index a title and keywords, see [Keywords from an AI](eduba.md#keywords-from-an-ai). It is off until `ipfs eduba ai set` stores a key, which is not part of this config. `ipfs eduba ai rm` switches it off again.
+
+#### `Eduba.AI.Endpoint`
+
+The address of a service that speaks the [Gemini API](https://ai.google.dev/api/generate-content), such as a proxy or a service of your own. Files are sent to `<endpoint>/v1beta/models/<model>:generateContent`.
+
+A key is sent only to the address it was entered for. After a change it has to be set again.
+
+Default: `"https://generativelanguage.googleapis.com"`
+
+Type: `optionalString` (URL)
+
+#### `Eduba.AI.Model`
+
+The model to ask. The default is a small one that is in the free tier of the Gemini API.
+
+Default: `"gemini-3.5-flash-lite"`
+
+Type: `optionalString`
 
 ## `Experimental`
 

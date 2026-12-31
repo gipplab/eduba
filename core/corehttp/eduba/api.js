@@ -1,16 +1,26 @@
 // Requests to the RPC API of the node.
 
-export async function api (cmd, params = {}) {
-  const res = await fetch(`/api/v0/${cmd}?${new URLSearchParams(params)}`, { method: 'POST' })
-  const text = await res.text()
-  if (!res.ok) throw new Error(message(text) || res.statusText)
-  return parse(text)
+async function request (cmd, params = {}, body) {
+  const res = await fetch(`/api/v0/${cmd}?${new URLSearchParams(params)}`, { method: 'POST', body })
+  if (!res.ok) throw new Error(message(await res.text()) || res.statusText)
+  return res
+}
+
+export async function api (cmd, params) {
+  const res = await request(cmd, params)
+  return parse(await res.text())
+}
+
+// Sends a text as a file, which keeps it out of the address and so out of logs.
+export async function send (cmd, text) {
+  const body = new FormData()
+  body.append('file', new Blob([text]))
+  await request(cmd, {}, body)
 }
 
 // Hands over the values of a slow response one by one, as they arrive.
 export async function stream (cmd, onValue) {
-  const res = await fetch(`/api/v0/${cmd}`, { method: 'POST' })
-  if (!res.ok) throw new Error(message(await res.text()) || res.statusText)
+  const res = await request(cmd)
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
   let rest = ''
   for (;;) {

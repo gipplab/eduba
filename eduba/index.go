@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ipfs/boxo/path"
@@ -25,6 +26,15 @@ const (
 	indexPinName = "eduba:index"
 
 	indexInterval = 10 * time.Second
+
+	// refreshInterval keeps keywords that arrive a few at a time from
+	// publishing a new index every time.
+	refreshInterval = time.Hour
+
+	// limits for what is said about a file, in characters
+	maxTitleLength   = 200
+	maxKeywordLength = 60
+	maxKeywords      = 15
 )
 
 // indexKey holds the CID of the index that the state points at.
@@ -41,30 +51,75 @@ type index struct {
 type IndexedFile struct {
 	Cid  cid.Cid
 	Path string // the name of the file, after the folders it is in
+	Description
+}
+
+// Description is what an AI said about a file.
+type Description struct {
+	Title    string   `json:",omitempty"`
+	Keywords []string `json:",omitempty"`
+}
+
+func (d Description) empty() bool {
+	return d.Title == "" && len(d.Keywords) == 0
+}
+
+// tidy brings what an AI or another node wrote into a form that can be shown.
+func (d Description) tidy() Description {
+	var keywords []string
+	for _, word := range d.Keywords {
+		word = oneLine(word, maxKeywordLength)
+		again := slices.ContainsFunc(keywords, func(known string) bool { return strings.EqualFold(known, word) })
+		if word != "" && !again && len(keywords) < maxKeywords {
+			keywords = append(keywords, word)
+		}
+	}
+	return Description{Title: oneLine(d.Title, maxTitleLength), Keywords: keywords}
+}
+
+func oneLine(text string, limit int) string {
+	return truncate(strings.Join(strings.Fields(text), " "), limit)
 }
 
 // Indexer publishes the index of this node and keeps it in step with the
-// registrations.
+// registrations. It has the files described if there is a key for that.
 type Indexer struct {
 	api      coreiface.CoreAPI
 	ds       datastore.Datastore
 	settings func() config.Eduba
 	own      *inventory
-	files    []IndexedFile // what the published index has
+	ai       *describer // nil on a node that is offline
+
+	// what the published index has
+	files       []ownFile
+	described   int
+	publishedAt time.Time
 }
 
 // NewIndexer asks for the settings whenever it needs them, so a changed
 // setting applies without a restart.
-func NewIndexer(api coreiface.CoreAPI, store *ondemandpin.Store, ds datastore.Datastore, settings func() config.Eduba) (*Indexer, error) {
+func NewIndexer(api coreiface.CoreAPI, store *ondemandpin.Store, ds datastore.Datastore, settings func() config.Eduba, online bool) (*Indexer, error) {
 	own, err := newInventory(api, store)
 	if err != nil {
 		return nil, err
 	}
-	return &Indexer{api: api, ds: ds, settings: settings, own: own}, nil
+	i := &Indexer{api: api, ds: ds, settings: settings, own: own}
+	if online {
+		i.ai = newDescriber(own, ds, settings)
+	}
+	return i, nil
 }
 
-// Run keeps the index up to date until ctx is done.
+// Run keeps the index up to date until ctx is done. A request to the AI can
+// take minutes and does not hold up the index.
 func (i *Indexer) Run(ctx context.Context) {
+	if i.ai != nil {
+		go every(ctx, askInterval, func(ctx context.Context) {
+			if err := i.ai.sync(ctx); err != nil && ctx.Err() == nil {
+				log.Warnw("describing files failed, trying again", "error", err)
+			}
+		})
+	}
 	every(ctx, indexInterval, func(ctx context.Context) {
 		if err := i.sync(ctx); err != nil && ctx.Err() == nil {
 			log.Warnw("indexing failed, trying again", "error", err)
@@ -84,18 +139,27 @@ func (i *Indexer) sync(ctx context.Context) error {
 	if len(own) == 0 {
 		return i.withdraw(ctx)
 	}
-	if slices.Equal(own, i.files) {
+	var ai AIStatus
+	if err := getJSON(ctx, i.ds, aiStatusKey, &ai); err != nil {
+		return err
+	}
+	refresh := ai.Described != i.described && (ai.done() || time.Since(i.publishedAt) >= refreshInterval)
+	if slices.Equal(own, i.files) && !refresh {
 		return nil
 	}
 	if err := i.publish(ctx, own); err != nil {
 		return err
 	}
-	i.files = own
+	i.files, i.described, i.publishedAt = own, ai.Described, time.Now()
 	return nil
 }
 
-func (i *Indexer) publish(ctx context.Context, own []IndexedFile) error {
-	data, err := encodeIndex(own)
+func (i *Indexer) publish(ctx context.Context, own []ownFile) error {
+	known, err := outcomes(ctx, i.ds)
+	if err != nil {
+		return err
+	}
+	data, err := encodeIndex(indexed(own, known))
 	if err != nil {
 		return err
 	}
@@ -117,6 +181,14 @@ func (i *Indexer) withdraw(ctx context.Context) error {
 		return err
 	}
 	return i.api.Pin().Rm(ctx, path.FromCid(published))
+}
+
+func indexed(own []ownFile, known map[cid.Cid]outcome) []IndexedFile {
+	listed := make([]IndexedFile, 0, len(own))
+	for _, file := range own {
+		listed = append(listed, IndexedFile{Cid: file.cid, Path: file.path, Description: known[file.cid].Description})
+	}
+	return listed
 }
 
 // encodeIndex leaves out the last files if there are too many for other nodes
@@ -157,10 +229,11 @@ func decodeIndex(r io.Reader) ([]IndexedFile, error) {
 	if found.Version != indexVersion {
 		return nil, fmt.Errorf("decoding index: %w: %d", ErrVersion, found.Version)
 	}
-	for _, file := range found.Files {
+	for n, file := range found.Files {
 		if !file.Cid.Defined() {
 			return nil, errors.New("index lists a file without a CID")
 		}
+		found.Files[n].Description = file.tidy()
 	}
 	return found.Files, nil
 }
@@ -184,20 +257,32 @@ func ReadIndex(ctx context.Context, api coreiface.CoreAPI, id peer.ID) ([]Indexe
 	return fetchIndex(ctx, api, state.Index)
 }
 
-// OwnIndex returns the single files of this node, also while it publishes no
-// index. It prefers a published one, since reading thousands of files anew can
-// take a small node seconds.
+// OwnIndex returns the single files of this node with everything that is
+// described by now, also while it publishes no index. It prefers a published
+// one, since reading thousands of files anew can take a small node seconds.
 func OwnIndex(ctx context.Context, api coreiface.CoreAPI, store *ondemandpin.Store, ds datastore.Datastore) ([]IndexedFile, error) {
+	known, err := outcomes(ctx, ds)
+	if err != nil {
+		return nil, err
+	}
 	published, err := storedCid(ctx, ds, indexKey)
 	if err != nil {
 		return nil, err
 	}
 	if published.Defined() {
-		return fetchIndex(ctx, api, published)
+		listed, err := fetchIndex(ctx, api, published)
+		for n, file := range listed {
+			listed[n].Description = known[file.Cid].Description
+		}
+		return listed, err
 	}
 	own, err := newInventory(api, store)
 	if err != nil {
 		return nil, err
 	}
-	return own.list(ctx)
+	found, err := own.list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return indexed(found, known), nil
 }

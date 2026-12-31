@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/ipfs/go-cid"
@@ -20,6 +21,8 @@ const (
 
 	// edubaSearchTime bounds the search for nodes, which has no natural end.
 	edubaSearchTime = 30 * time.Second
+
+	edubaMaxKeySize = 1024
 )
 
 var EdubaCmd = &cmds.Command{
@@ -40,6 +43,7 @@ invite code a node collaborates with everyone who accepts it.
 		"nodes":    edubaNodesCmd,
 		"show":     edubaShowCmd,
 		"index":    edubaIndexCmd,
+		"ai":       edubaAICmd,
 		"peer":     edubaPeerCmd,
 		"collab":   edubaCollabCmd,
 		"unlisted": edubaUnlistedCmd,
@@ -201,6 +205,7 @@ node, and the node that one had it from if it passed the file on.
 type EdubaIndexedFileOutput struct {
 	Cid  string
 	Path string `json:",omitempty"`
+	eduba.Description
 }
 
 type EdubaIndexOutput struct {
@@ -213,7 +218,8 @@ var edubaIndexCmd = &cmds.Command{
 		Tagline: "List the single files of an Eduba node.",
 		ShortDescription: `
 Lists every file that the peer added itself, also the ones inside folders, so
-that they can be searched by name.
+that they can be searched by name. A file that an AI described has a title and
+keywords as well, see 'ipfs eduba ai --help'.
 
 Without a peer ID this lists the files of this node. Nothing is listed for a
 peer that has Eduba.Search switched off.
@@ -249,14 +255,149 @@ peer that has Eduba.Search switched off.
 
 		out := EdubaIndexOutput{Files: make([]EdubaIndexedFileOutput, 0, len(files))}
 		for _, file := range files {
-			out.Files = append(out.Files, EdubaIndexedFileOutput{Cid: file.Cid.String(), Path: file.Path})
+			out.Files = append(out.Files, EdubaIndexedFileOutput{
+				Cid:         file.Cid.String(),
+				Path:        file.Path,
+				Description: file.Description,
+			})
 		}
 		return res.Emit(&out)
 	},
 	Encoders: cmds.EncoderMap{
 		cmds.Text: cmds.MakeTypedEncoder(func(req *cmds.Request, w io.Writer, out *EdubaIndexOutput) error {
 			for _, file := range out.Files {
-				fmt.Fprintf(w, "%s  path=%q\n", file.Cid, file.Path)
+				fmt.Fprintf(w, "%s  path=%q", file.Cid, file.Path)
+				if file.Title != "" {
+					fmt.Fprintf(w, "  title=%q", file.Title)
+				}
+				if len(file.Keywords) > 0 {
+					fmt.Fprintf(w, "  keywords=%q", strings.Join(file.Keywords, ", "))
+				}
+				fmt.Fprintln(w)
+			}
+			return nil
+		}),
+	},
+}
+
+var edubaAICmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Have an AI describe the files of this node for the search.",
+		ShortDescription: `
+With a key for the Gemini API, every file that was added to this node is sent
+to Google once. The title and keywords that come back are published in the
+index of the node. Without a key nothing is sent, and files are found by their
+names.
+
+Archives, programs and files over 20 MiB are not sent, and neither are files
+that this node took from others.
+
+The terms at https://ai.google.dev/gemini-api/terms say what Google may do
+with the files, and where a paid key is needed. Eduba.AI in the config names
+another service or model.
+`,
+	},
+	Subcommands: map[string]*cmds.Command{
+		"set":  edubaAISetCmd,
+		"rm":   edubaAIRmCmd,
+		"show": edubaAIShowCmd,
+	},
+}
+
+var edubaAISetCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Set the key for the AI and start sending files.",
+		ShortDescription: `
+Reads the key from a file or from the standard input:
+
+  $ ipfs eduba ai set < key.txt
+
+The key stays on this node and no command shows it again. It is sent only to
+the address that Eduba.AI.Endpoint had when the key was set.
+`,
+	},
+	Arguments: []cmds.Argument{
+		cmds.FileArg("key", true, false, "A file with the key.").EnableStdin(),
+	},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		n, err := cmdenv.GetNode(env)
+		if err != nil {
+			return err
+		}
+		cfg, err := n.Repo.Config()
+		if err != nil {
+			return err
+		}
+		file, err := cmdenv.GetFileArg(req.Files.Entries())
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		key, err := io.ReadAll(io.LimitReader(file, edubaMaxKeySize+1))
+		if err != nil {
+			return err
+		}
+		if len(key) > edubaMaxKeySize {
+			return fmt.Errorf("this is not a key: it is longer than %d characters", edubaMaxKeySize)
+		}
+		return eduba.SetAIKey(req.Context, n.Repo.Datastore(), cfg.Eduba, string(key))
+	},
+}
+
+var edubaAIRmCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Forget the key for the AI and stop sending files.",
+		ShortDescription: `
+The titles and keywords that this node has stay in its index.
+`,
+	},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		n, err := cmdenv.GetNode(env)
+		if err != nil {
+			return err
+		}
+		return eduba.RemoveAIKey(req.Context, n.Repo.Datastore())
+	},
+}
+
+var edubaAIShowCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Show how many files the AI has described.",
+		ShortDescription: `
+Also shows where files are sent, how many are found by their name alone, and
+the reason if no files are sent right now. It does not show the key.
+`,
+	},
+	Type: eduba.AIStatus{},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		n, err := cmdenv.GetNode(env)
+		if err != nil {
+			return err
+		}
+		cfg, err := n.Repo.Config()
+		if err != nil {
+			return err
+		}
+		status, err := eduba.ReadAIStatus(req.Context, n.Repo.Datastore(), cfg.Eduba)
+		if err != nil {
+			return err
+		}
+		return res.Emit(&status)
+	},
+	Encoders: cmds.EncoderMap{
+		cmds.Text: cmds.MakeTypedEncoder(func(req *cmds.Request, w io.Writer, out *eduba.AIStatus) error {
+			if !out.Active {
+				fmt.Fprintln(w, "off")
+			} else {
+				fmt.Fprintf(w, "sending files to %s\n", out.Endpoint)
+				fmt.Fprintf(w, "described %d of %d files, %d are found by their name\n", out.Described, out.Files, out.NameOnly)
+			}
+			if out.Problem != "" {
+				fmt.Fprintf(w, "problem: %s\n", out.Problem)
 			}
 			return nil
 		}),

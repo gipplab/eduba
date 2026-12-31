@@ -84,7 +84,7 @@ A visible Eduba node now publishes an index of the single files it added, also t
 $ ipfs config --json Eduba.Search false
 ```
 
-See [Search](https://github.com/gipplab/eduba/blob/master/docs/eduba.md#search).
+With a key for the Gemini API, `ipfs eduba ai set` has an AI add titles and keywords to the index. The files of the node are then sent to Google. This is off without a key, and `ipfs eduba ai rm` switches it off again. See [Search](https://github.com/gipplab/eduba/blob/master/docs/eduba.md#search).
 
 ### 📝 Changelog
 

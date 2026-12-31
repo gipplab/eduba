@@ -40,8 +40,11 @@
 
       <ul id="jobs" aria-live="polite"></ul>
 
-      <input id="filter" type="text" autocomplete="off" spellcheck="false"
-             placeholder="Find a file on any node" aria-label="Find a file on any node by its name or CID">
+      <div id="search">
+        <input id="filter" type="text" autocomplete="off" spellcheck="false"
+               placeholder="Find a file on any node" aria-label="Find a file on any node by its name, a keyword or its CID">
+        <button id="ai" class="icon quiet" type="button" title="AI keywords" aria-label="AI keywords" hidden></button>
+      </div>
 
       <p id="empty" hidden>No files yet. Add some, or drop them anywhere on this page.</p>
 
@@ -125,6 +128,22 @@
       <div class="choices">
         <button value="ok">Save</button>
         <button id="later" value=""></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="ai-dialog" class="naming">
+    <form method="dialog">
+      <label for="ai-key">AI Studio API key</label>
+      <input id="ai-key" type="password" maxlength="1024" autocomplete="off" spellcheck="false">
+      <p id="ai-status" role="status" hidden></p>
+      <p>With a key, an AI gives your files keywords for better search.</p>
+      <p>Everything you add to this node is then sent to <span id="ai-host"></span> for analysis.</p>
+      <p id="ai-terms" class="note"><a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener">Terms</a> · <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener">Get a key</a></p>
+      <div class="choices">
+        <button value="save">Save</button>
+        <button value="" formnovalidate>Cancel</button>
+        <button id="ai-remove" class="risky" value="remove" formnovalidate>Remove key</button>
       </div>
     </form>
   </dialog>

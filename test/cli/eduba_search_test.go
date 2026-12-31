@@ -1,11 +1,19 @@
 package cli
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/ipfs/kubo/config"
 	"github.com/ipfs/kubo/test/cli/harness"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -86,5 +94,160 @@ func TestEdubaSearch(t *testing.T) {
 			assert.NotContains(ct, node.RunIPFS("pin", "ls", "--names").Stdout.String(), "eduba:index")
 		}, time.Minute, time.Second)
 		assert.Contains(t, node.IPFS("eduba", "show", id).Stdout.String(), folder, "everything else goes on")
+
+		refused := node.RunPipeToIPFS(strings.NewReader("a key"), "eduba", "ai", "set")
+		assert.NotEqual(t, 0, refused.ExitCode())
+		assert.Equal(t, "off", node.IPFS("eduba", "ai", "show").Stdout.Trimmed())
+	})
+}
+
+// fakeGemini stands in for the Gemini API and keeps what it was sent.
+type fakeGemini struct {
+	*httptest.Server
+	silent   bool // never answers
+	mu       sync.Mutex
+	requests []string
+	keys     []string
+}
+
+func newFakeGemini(t *testing.T) *fakeGemini {
+	ai := &fakeGemini{}
+	ai.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		ai.mu.Lock()
+		ai.requests = append(ai.requests, string(body))
+		ai.keys = append(ai.keys, r.Header.Get("x-goog-api-key"))
+		ai.mu.Unlock()
+		if ai.silent {
+			<-r.Context().Done()
+			return
+		}
+
+		answer := []map[string]any{}
+		for i := range strings.Count(string(body), `"inlineData"`) {
+			answer = append(answer, map[string]any{"file": i + 1, "title": "Rain in Konstanz", "keywords": []string{"weather", "lake"}})
+		}
+		text, _ := json.Marshal(answer)
+		_ = json.NewEncoder(w).Encode(map[string]any{"candidates": []any{
+			map[string]any{"content": map[string]any{"parts": []any{map[string]any{"text": string(text)}}}},
+		}})
+	}))
+	t.Cleanup(ai.Close)
+	return ai
+}
+
+func (ai *fakeGemini) sent() (requests, keys []string) {
+	ai.mu.Lock()
+	defer ai.mu.Unlock()
+	return slices.Clone(ai.requests), slices.Clone(ai.keys)
+}
+
+func TestEdubaAI(t *testing.T) {
+	t.Parallel()
+	const key = "a-key-that-nobody-may-see"
+
+	t.Run("files are described once there is a key", func(t *testing.T) {
+		t.Parallel()
+		ai := newFakeGemini(t)
+		nodes := harness.NewT(t).NewNodes(2).Init("--profile=test,eduba")
+		first, second := nodes[0], nodes[1]
+		first.UpdateConfig(func(cfg *config.Config) {
+			cfg.Eduba.AI.Endpoint = config.NewOptionalString(ai.URL)
+		})
+		edubaRegisterFolder(t, first, "Papers", map[string]string{"106590.txt": "a paper", "106591.txt": "another", "data.bin": "\x00\x01\x02\x03"})
+		edubaRegister(first, "from someone else", "taken.txt", "--from", second.PeerID().String())
+		nodes.StartDaemons().Connect()
+		defer nodes.StopDaemons()
+		id := first.PeerID().String()
+
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Contains(ct, edubaPublished(first, id), `"Index"`)
+		}, time.Minute, time.Second)
+		before := edubaPublished(first, id)
+		requests, _ := ai.sent()
+		assert.Empty(t, requests, "nothing is sent without a key")
+		assert.Equal(t, "off", first.IPFS("eduba", "ai", "show").Stdout.Trimmed())
+
+		first.PipeStrToIPFS(key+"\n", "eduba", "ai", "set")
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Equal(ct, "sending files to "+ai.URL+"\ndescribed 2 of 3 files, 1 are found by their name",
+				first.RunIPFS("eduba", "ai", "show").Stdout.Trimmed())
+		}, time.Minute, time.Second)
+		requests, keys := ai.sent()
+		assert.Len(t, requests, 1)
+		assert.Equal(t, []string{key}, keys)
+		assert.NotContains(t, requests[0], "taken.txt")
+		assert.NotContains(t, requests[0], "data.bin")
+
+		// others find the files by the keywords
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			state := edubaPublished(first, id)
+			assert.Contains(ct, state, `"Index"`)
+			assert.NotEqual(ct, before, state)
+		}, time.Minute, time.Second)
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Contains(ct, second.RunIPFS("eduba", "index", id).Stdout.String(),
+				`path="Papers/106590.txt"  title="Rain in Konstanz"  keywords="weather, lake"`)
+		}, time.Minute, time.Second)
+
+		// no command shows the key
+		for _, args := range [][]string{{"eduba", "ai", "show", "--enc=json"}, {"config", "show"}, {"eduba", "index", "--enc=json"}, {"eduba", "show", id, "--enc=json"}} {
+			assert.NotContains(t, first.IPFS(args...).Stdout.String(), key, args)
+		}
+		assert.NotContains(t, first.ReadFile("config"), key)
+
+		// without the key nothing more is sent, and the descriptions stay
+		first.IPFS("eduba", "ai", "rm")
+		assert.Equal(t, "off", first.IPFS("eduba", "ai", "show").Stdout.Trimmed())
+		edubaRegister(first, "added without a key", "later.txt")
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Contains(ct, first.RunIPFS("eduba", "index").Stdout.String(), "later.txt")
+		}, time.Minute, time.Second)
+		assert.Contains(t, first.IPFS("eduba", "index").Stdout.String(), "weather")
+		requests, _ = ai.sent()
+		assert.Len(t, requests, 1)
+	})
+
+	t.Run("new files are listed while the AI takes its time", func(t *testing.T) {
+		t.Parallel()
+		ai := newFakeGemini(t)
+		ai.silent = true
+		nodes := harness.NewT(t).NewNodes(2).Init("--profile=test,eduba")
+		node := nodes[0]
+		node.UpdateConfig(func(cfg *config.Config) {
+			cfg.Eduba.AI.Endpoint = config.NewOptionalString(ai.URL)
+		})
+		edubaRegister(node, "a file", "early.txt")
+		nodes.StartDaemons().Connect()
+		defer nodes.StopDaemons()
+		index := func() string {
+			_, index, _ := strings.Cut(edubaPublished(node, node.PeerID().String()), `"Index"`)
+			return index
+		}
+
+		node.PipeStrToIPFS(key, "eduba", "ai", "set")
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			requests, _ := ai.sent()
+			assert.Len(ct, requests, 1)
+			assert.NotEmpty(ct, index())
+		}, time.Minute, time.Second)
+		before := index()
+		edubaRegister(node, "another file", "later.txt")
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			now := index()
+			assert.NotEmpty(ct, now)
+			assert.NotEqual(ct, before, now)
+		}, time.Minute, time.Second)
+	})
+
+	t.Run("something that cannot be a key is not taken", func(t *testing.T) {
+		t.Parallel()
+		node := harness.NewT(t).NewNode().Init("--profile=test,eduba")
+		node.StartDaemon("--offline")
+		defer node.StopDaemon()
+		for _, wrong := range []string{" \n", strings.Repeat("x", 2000)} {
+			assert.NotEqual(t, 0, node.RunPipeToIPFS(strings.NewReader(wrong), "eduba", "ai", "set").ExitCode())
+		}
+		assert.Equal(t, "off", node.IPFS("eduba", "ai", "show").Stdout.Trimmed())
 	})
 }
