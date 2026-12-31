@@ -80,7 +80,7 @@ func (p *Publisher) sync(ctx context.Context) error {
 		return fmt.Errorf("announcing: %w", err)
 	}
 
-	published, err := p.published(ctx)
+	published, err := storedCid(ctx, p.ds, publishedKey)
 	if err != nil {
 		return err
 	}
@@ -96,14 +96,14 @@ func (p *Publisher) sync(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	file, err := p.add(ctx, data, options.Unixfs.HashOnly(true))
+	file, err := addFile(ctx, p.api, data, options.Unixfs.HashOnly(true))
 	if err != nil {
 		return err
 	}
 	if file.RootCid() == published {
 		return nil
 	}
-	return p.publish(ctx, data, published)
+	return p.publish(ctx, data)
 }
 
 // state is what the node shows: its registrations and what its invites
@@ -118,6 +118,9 @@ func (p *Publisher) state(ctx context.Context, settings config.Eduba, accepted [
 		return State{}, err
 	}
 	state := NewState(settings.Alias, records)
+	if state.Index, err = storedCid(ctx, p.ds, indexKey); err != nil {
+		return State{}, err
+	}
 
 	self, err := selfID(ctx, p.api)
 	if err != nil {
@@ -138,21 +141,15 @@ func (p *Publisher) state(ctx context.Context, settings config.Eduba, accepted [
 
 // publish points the IPNS name at data and lets go of the state it pointed
 // at before.
-func (p *Publisher) publish(ctx context.Context, data []byte, previous cid.Cid) error {
-	file, err := p.pin(ctx, data, statePinName)
+func (p *Publisher) publish(ctx context.Context, data []byte) error {
+	file, err := pinFile(ctx, p.api, data, statePinName)
 	if err != nil {
 		return err
 	}
 	if _, err := p.api.Name().Publish(ctx, file, options.Name.AllowOffline(true)); err != nil {
 		return fmt.Errorf("publishing %s: %w", file, err)
 	}
-	if err := p.ds.Put(ctx, publishedKey, file.RootCid().Bytes()); err != nil {
-		return err
-	}
-	if !previous.Defined() {
-		return nil
-	}
-	return p.api.Pin().Rm(ctx, path.FromCid(previous))
+	return replacePin(ctx, p.api, p.ds, publishedKey, file)
 }
 
 // announce shows the files that others find a visible node by: the marker,
@@ -180,31 +177,31 @@ func (p *Publisher) show(ctx context.Context, content []byte, name string, visib
 	if !visible {
 		return p.api.Pin().Rm(ctx, file)
 	}
-	_, err = p.pin(ctx, content, name)
+	_, err = pinFile(ctx, p.api, content, name)
 	return err
 }
 
-// pin stores data as a pinned file and announces it. Left alone, the provide
+// pinFile stores data as a pinned file and announces it. Left alone, the provide
 // system finds a new pin only on its next pass over the pinset.
-func (p *Publisher) pin(ctx context.Context, data []byte, name string) (path.ImmutablePath, error) {
-	file, err := p.add(ctx, data, options.Unixfs.Pin(true, name))
+func pinFile(ctx context.Context, api coreiface.CoreAPI, data []byte, name string) (path.ImmutablePath, error) {
+	file, err := addFile(ctx, api, data, options.Unixfs.Pin(true, name))
 	if err != nil {
 		return file, err
 	}
-	if err := p.api.Routing().Provide(ctx, file); err != nil && !errors.Is(err, coreiface.ErrOffline) {
+	if err := api.Routing().Provide(ctx, file); err != nil && !errors.Is(err, coreiface.ErrOffline) {
 		return file, err
 	}
 	return file, nil
 }
 
-// add stores data as a file. The options are fixed, so a file has the same
+// addFile stores data as a file. The options are fixed, so a file has the same
 // CID on every node.
-func (p *Publisher) add(ctx context.Context, data []byte, opts ...options.UnixfsAddOption) (path.ImmutablePath, error) {
+func addFile(ctx context.Context, api coreiface.CoreAPI, data []byte, opts ...options.UnixfsAddOption) (path.ImmutablePath, error) {
 	opts = append(opts, options.Unixfs.CidVersion(1), options.Unixfs.RawLeaves(true))
-	return p.api.Unixfs().Add(ctx, files.NewBytesFile(data), opts...)
+	return api.Unixfs().Add(ctx, files.NewBytesFile(data), opts...)
 }
 
-// fileOf is where add puts a file that fits into one block.
+// fileOf is where addFile puts a file that fits into one block.
 func fileOf(content []byte) path.ImmutablePath {
 	return path.FromCid(merkledag.NewRawNode(content).Cid())
 }
@@ -217,8 +214,25 @@ func selfID(ctx context.Context, api coreiface.CoreAPI) (peer.ID, error) {
 	return self.ID(), nil
 }
 
-func (p *Publisher) published(ctx context.Context) (cid.Cid, error) {
-	value, err := p.ds.Get(ctx, publishedKey)
+// replacePin stores the CID of a pinned file under key and unpins the file that
+// was there before.
+func replacePin(ctx context.Context, api coreiface.CoreAPI, ds datastore.Datastore, key datastore.Key, file path.ImmutablePath) error {
+	previous, err := storedCid(ctx, ds, key)
+	if err != nil || previous == file.RootCid() {
+		return err
+	}
+	if err := ds.Put(ctx, key, file.RootCid().Bytes()); err != nil {
+		return err
+	}
+	if !previous.Defined() {
+		return nil
+	}
+	return api.Pin().Rm(ctx, path.FromCid(previous))
+}
+
+// storedCid returns the CID under key, which is undefined without one.
+func storedCid(ctx context.Context, ds datastore.Datastore, key datastore.Key) (cid.Cid, error) {
+	value, err := ds.Get(ctx, key)
 	if errors.Is(err, datastore.ErrNotFound) {
 		return cid.Undef, nil
 	}

@@ -8,7 +8,9 @@ const MORE_AT_ONCE = 8 // lookups the node runs side by side
 const SIZES = [10, 20, 50, 100] // entries a list can show at a time, the first unless another was chosen
 const SIZE_KEY = 'per-page' // where the browser keeps that choice
 const TAIL = 6 // characters of an ID that are enough to tell it from others
+const INDEX_TTL = 2 * 60 * 1000
 const OWN = 'own' // names the list of the own files, as a peer ID or a path names another
+const RESULTS = 'results' // names the list of what the search finds beyond them
 const INVITE = /^eduba1[a-z2-7]+$/i // an invite code, which a peer ID never looks like
 const live = new Map() // Cid -> other copies found by "Check now", kept for LIVE_TTL
 const more = new Map() // Cid -> other copies of a file that has just enough, counted for this page
@@ -16,8 +18,9 @@ const asked = new Map() // Cid -> when this page last asked for that count
 const folders = new Map() // Cid -> true for a folder, once the node has looked
 const opened = new Set() // places of the folders and nodes that are expanded
 const listings = new Map() // path -> entries, or the error from reading them
+const indexes = new Map() // OWN or a peer ID -> the single files of that node, as readIndex left them
 const shown = new Map() // list -> how many of its entries are drawn, once "Show more" added some
-const nodes = new Map() // peer ID -> what that node publishes: its Name and Files
+const nodes = new Map() // peer ID -> what that node publishes: its Name, Files and Index
 let peers = new Set() // peer IDs of the nodes that were added and not forgotten
 let collaborators = new Set() // peer IDs of the nodes this one collaborates with
 let trusted = new Set() // peer IDs of the collaborators whose taken files are replicated too
@@ -32,7 +35,8 @@ let shareGateway = '' // host of the public gateway for copied links
 let step = SIZES.find((size) => size === Number(window.localStorage.getItem(SIZE_KEY))) ?? SIZES[0] // entries a list shows at a time
 let files = []
 let kept = new Map() // Cid -> the own file with that Cid
-let wanted = '' // what the filter looks for in the own files, in lower case
+let wanted = '' // what is searched for, in lower case
+let entries // what catalog returns, until one of the lists behind it changes
 
 // IDs start alike, their last characters tell them apart.
 function tail (id) {
@@ -196,17 +200,46 @@ function sizes () {
   return choice
 }
 
-// The own files that the filter lets through: by a part of the name, by a
-// part of the CID that is long enough to mean it, or by a link that holds
-// the CID.
+// All files that this node and the others list, by their CIDs, with everything
+// they can be found by and the nodes that hold them. The own ones come first.
+const byName = new Intl.Collator(undefined, { numeric: true })
+function catalog () {
+  if (entries) return entries
+  const found = new Map()
+  const add = (id, { Cid, Name = '', Folder = '' }) => {
+    const entry = found.get(Cid) ?? { Cid, Name, Folder, text: '', holders: new Set() }
+    entry.Name ||= Name
+    entry.text += ` ${Name}`.toLowerCase()
+    entry.holders.add(id)
+    found.set(Cid, entry)
+  }
+  for (const id of [OWN, ...nodes.keys()]) for (const file of indexes.get(id)?.files ?? []) add(id, file)
+  for (const [id, { Files }] of nodes) for (const file of Files) add(id, file)
+  entries = new Map([...found].sort(([, a], [, b]) =>
+    b.holders.has(OWN) - a.holders.has(OWN) || byName.compare(a.Name, b.Name)))
+  return entries
+}
+
+// Whether the search is for a file: by words that are all in the text about
+// it, by a part of its CID that is long enough to mean it, or by a link that
+// holds the CID.
+function fits (cid, text) {
+  const id = cid.toLowerCase()
+  return wanted.split(/\s+/).every((word) => text.includes(word)) ||
+    (wanted.length >= TAIL && id.includes(wanted)) ||
+    wanted.includes(id)
+}
+
+// The own files that the search is for.
 function matching () {
   if (!wanted) return files
-  return files.filter((file) => {
-    const cid = file.Cid.toLowerCase()
-    return title(file).toLowerCase().includes(wanted) ||
-      (wanted.length >= TAIL && cid.includes(wanted)) ||
-      wanted.includes(cid)
-  })
+  return files.filter((file) => fits(file.Cid, `${title(file)} ${catalog().get(file.Cid)?.text ?? ''}`.toLowerCase()))
+}
+
+// What the search finds beyond them.
+function elsewhere () {
+  if (!wanted) return []
+  return [...catalog().values()].filter((entry) => !kept.has(entry.Cid) && fits(entry.Cid, entry.text))
 }
 
 // The own files that are on the page.
@@ -291,7 +324,7 @@ function inside (list, path, depth, yours) {
   for (const entry of listing.slice(0, upTo(place(list, path)))) {
     const child = `${path}/${entry.Name}`
     const folder = entry.Type === 1
-    const mine = list !== OWN && (yours || addedHere(kept.get(entry.Hash)))
+    const mine = list !== OWN && (yours || isYours(entry.Hash))
     const tr = el('tr', mine ? 'inside yours' : 'inside')
     tr.dataset.key = place(list, child)
     const note = el('td', 'note', folder ? '' : size(entry.Size))
@@ -336,6 +369,12 @@ function nodeName (id) {
 // Whether an own file was added here, and not taken from another node.
 function addedHere (file) {
   return Boolean(file) && !file.From
+}
+
+// Whether a CID was added here, by itself or in a folder.
+function isYours (cid) {
+  const own = kept.get(cid)
+  return own ? addedHere(own) : Boolean(catalog().get(cid)?.holders.has(OWN))
 }
 
 // The nodes that are listed: the collaborators, the added ones, then the others that were found.
@@ -389,29 +428,56 @@ function nodeRow (id) {
 }
 
 function offered (id, file) {
-  const name = title(file)
-  const path = `/ipfs/${file.Cid}`
-  const folder = folders.get(file.Cid)
-  const own = kept.get(file.Cid)
-  const yours = addedHere(own)
-  const left = blocked.has(file.Cid)
-  const tr = el('tr', yours ? 'inside offered yours' : 'inside offered')
-  tr.dataset.key = place(id, path)
-
+  const own = kept.has(file.Cid)
+  const yours = isYours(file.Cid)
   let note = ''
   if (own) note = yours ? 'added by you' : 'in your files'
-  else if (left) note = 'removed by you'
+  else if (blocked.has(file.Cid)) note = 'removed by you'
+  else if (yours) note = 'in one of your folders'
   else if (file.From) note = `from ${nodeName(file.From)}`
+  return entryRow(id, file.Cid, { name: title(file), note, depth: 1, yours, take: own ? undefined : () => takeOn(id, file) })
+}
 
-  const actions = links(path, file.Cid)
-  if (!own) {
-    const take = action('replicate', left ? 'Take on again' : 'Add to your files')
-    take.onclick = () => takeOn(id, file)
-    actions.append(take)
+// A file or folder in a list of other nodes or of results. take adds it here.
+function entryRow (list, cid, { name, note, depth, yours, take }) {
+  const path = `/ipfs/${cid}`
+  const folder = folders.get(cid)
+  const tr = el('tr', yours ? 'inside offered yours' : 'inside offered')
+  tr.dataset.key = place(list, path)
+  const actions = links(path, cid)
+  if (take) {
+    const add = action('replicate', blocked.has(cid) ? 'Take on again' : 'Add to your files')
+    add.onclick = take
+    actions.append(add)
   }
+  tr.append(nameCell(list, path, name, folder, depth), el('td', 'note', note), actions)
+  return [tr, ...inside(list, path, depth + 1, yours)]
+}
 
-  tr.append(nameCell(id, path, name, folder, 1), el('td', 'note', note), actions)
-  return [tr, ...inside(id, path, 2, yours)]
+// A file that the search found, and where it is.
+function result (entry) {
+  const yours = entry.holders.has(OWN)
+  const others = [...entry.holders].filter((id) => id !== OWN)
+  let note = yours ? `in ${entry.Folder}` : nodeName(others[0])
+  if (!yours && others.length > 1) note += ` and ${others.length - 1} more`
+  const take = yours ? undefined : () => takeOn(others[0], entry)
+  const [tr, ...rows] = entryRow(RESULTS, entry.Cid, { name: title(entry), note, depth: 0, yours, take })
+  tr.cells[1].title = yours || !entry.Folder ? note : `${note} · in ${entry.Folder}`
+  return [tr, ...rows]
+}
+
+// The rows below the own files while something is searched for.
+function results () {
+  if (!wanted) return []
+  const found = elsewhere()
+  const rows = found.slice(0, upTo(RESULTS)).flatMap(result)
+  if (found.length > 0) rows.unshift(noteRow('In folders and on other nodes', 0))
+  rows.push(...rest(RESULTS, found.length, 0))
+  if (searching) return [...rows, noteRow('searching...', 0)]
+  if (found.length === 0 && matching().length === 0) rows.push(noteRow('no file found', 0))
+  const missed = [...known()].filter((id) => !indexes.get(id)?.read).length
+  if (missed > 0) rows.push(noteRow(`${missed} ${missed === 1 ? 'node was' : 'nodes were'} not reached`, 0))
+  return rows
 }
 
 async function toggle (list, path) {
@@ -434,6 +500,13 @@ function toggleNode (id) {
   if (!opened.delete(id)) opened.add(id)
   draw()
   findFolders()
+  readIndexes()
+}
+
+// The next entry on the page that may be a file or a folder.
+function undecided () {
+  const theirs = [...nodes].flatMap(([id, state]) => (opened.has(id) ? state.Files.slice(0, upTo(id)) : []))
+  return [...drawn(), ...theirs, ...elsewhere().slice(0, upTo(RESULTS))].find((file) => !folders.has(file.Cid))
 }
 
 // A registration does not say if it is a file or a folder, the node has to
@@ -442,9 +515,7 @@ let looking = false
 async function findFolders () {
   if (looking) return
   looking = true
-  const theirs = [...nodes].flatMap(([id, state]) => (opened.has(id) ? state.Files.slice(0, upTo(id)) : []))
-  for (const file of [...drawn(), ...theirs]) {
-    if (folders.has(file.Cid)) continue
+  for (let file = undecided(); file; file = undecided()) {
     try {
       const [stat] = await api('files/stat', { arg: `/ipfs/${file.Cid}`, timeout: '10s' })
       folders.set(file.Cid, stat.Type === 'directory')
@@ -456,14 +527,60 @@ async function findFolders () {
   looking = false
 }
 
+// An index gives the name of a file after the folders it is in.
+function fromIndex ({ Path = '', ...file }) {
+  const folders = Path.split('/')
+  const Name = folders.pop()
+  return { ...file, Name, Folder: folders.join('/') }
+}
+
+const readIndex = limit(2, async (id) => {
+  const index = { cid: nodes.get(id)?.Index, files: indexes.get(id)?.files ?? [], read: false }
+  try {
+    const [answer] = await api('eduba/index', id === OWN ? {} : { arg: id, timeout: '20s' })
+    index.files = answer.Files.map(fromIndex)
+    index.read = true
+    for (const file of index.files) folders.set(file.Cid, false)
+  } catch {
+    // out of reach, what was read before stays
+  }
+  indexes.set(id, { ...index, at: Date.now() })
+  entries = undefined
+  draw()
+})
+
+// Whether to read an index: for the first time, again after it did not work,
+// or because the node has published another one. This node does not say when its
+// own changes.
+function outdated (id) {
+  const last = indexes.get(id)
+  if (last && Date.now() - last.at < INDEX_TTL) return false
+  return id === OWN || !last?.read || last.cid !== nodes.get(id).Index
+}
+
+// A search needs the indexes of all nodes, and an open node that of this one,
+// to mark the files that were added here.
+let searching = false
+async function readIndexes () {
+  if (searching) return
+  let needed = []
+  if (wanted) needed = [OWN, ...nodes.keys()]
+  else if ([...nodes.keys()].some((id) => opened.has(id))) needed = [OWN]
+  const due = needed.filter(outdated)
+  if (due.length === 0) return
+  searching = true
+  await Promise.all(due.map(readIndex))
+  searching = false
+  draw()
+  findFolders()
+}
+
 function draw () {
   const found = matching()
-  const rows = found.slice(0, upTo(OWN)).flatMap(row)
-  if (wanted && found.length === 0) rows.push(noteRow('no file found', 0))
-  redraw($('files'), [...rows, ...rest(OWN, found.length, 0)])
-  $('filter').hidden = files.length <= SIZES[0] && !wanted
-  $('list').hidden = files.length === 0
-  $('empty').hidden = files.length > 0
+  redraw($('files'), [...found.slice(0, upTo(OWN)).flatMap(row), ...rest(OWN, found.length, 0)])
+  $('list').hidden = found.length === 0
+  $('empty').hidden = files.length > 0 || Boolean(wanted)
+  redraw($('results'), results())
   redraw($('found'), [...known()].flatMap(nodeRow))
 }
 
@@ -695,6 +812,8 @@ async function forget (id) {
     await api('eduba/peer/rm', { arg: id })
     peers.delete(id)
     nodes.delete(id)
+    indexes.delete(id)
+    entries = undefined
     opened.delete(id)
   })
 }
@@ -783,12 +902,14 @@ async function refresh () {
     draw()
   }
   findFolders()
+  readIndexes()
   countMore()
 }
 
 async function readNode (id, timeout) {
   const [state] = await api('eduba/show', { arg: id, timeout })
   nodes.set(id, state)
+  entries = undefined
   draw()
 }
 
@@ -989,6 +1110,8 @@ $('check').onclick = checkNow
 $('filter').oninput = () => {
   wanted = $('filter').value.trim().toLowerCase()
   shown.delete(OWN)
+  shown.delete(RESULTS)
+  readIndexes()
   draw()
   findFolders()
 }

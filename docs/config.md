@@ -63,6 +63,7 @@ config file at runtime.
     - [`Eduba.Alias`](#edubaalias)
     - [`Eduba.ShareGateway`](#edubasharegateway)
     - [`Eduba.DropDelay`](#edubadropdelay)
+    - [`Eduba.Search`](#edubasearch)
   - [`Experimental`](#experimental)
     - [`Experimental.Libp2pStreamMounting`](#experimentallibp2pstreammounting)
     - [`Experimental.OnDemandPinningEnabled`](#experimentalondemandpinningenabled)
@@ -1363,6 +1364,22 @@ The option is read with every list, so a change applies without a restart.
 Default: `"72h"`
 
 Type: `optionalDuration`
+
+### `Eduba.Search`
+
+Whether a node with [`Eduba.Visible`](#edubavisible) publishes an index of the single files it added, also those inside folders, so that other nodes find them by name. See [Search](eduba.md#search).
+
+Set it to `false` to withdraw the index:
+
+```console
+$ ipfs config --json Eduba.Search false
+```
+
+A change applies within seconds, without a restart.
+
+Default: `true`
+
+Type: `flag`
 
 ## `Experimental`
 

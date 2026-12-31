@@ -177,6 +177,7 @@ func TestCommands(t *testing.T) {
 		"/eduba/collab/add",
 		"/eduba/collab/ls",
 		"/eduba/collab/rm",
+		"/eduba/index",
 		"/eduba/invite",
 		"/eduba/invite/accept",
 		"/eduba/invite/new",

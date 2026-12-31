@@ -13,8 +13,8 @@ import (
 	"github.com/ipfs/kubo/eduba"
 )
 
-// startEduba publishes what this node replicates and follows the nodes it
-// collaborates with.
+// startEduba publishes what this node replicates, lists its files for the
+// search and follows the nodes it collaborates with.
 func startEduba(cctx *oldcmds.Context, node *core.IpfsNode) error {
 	api, err := coreapi.NewCoreAPI(node)
 	if err != nil {
@@ -28,6 +28,11 @@ func startEduba(cctx *oldcmds.Context, node *core.IpfsNode) error {
 		return cfg.Eduba
 	}
 	ds := node.Repo.Datastore()
+	indexer, err := eduba.NewIndexer(api, node.OnDemandPinStore, ds, settings)
+	if err != nil {
+		return err
+	}
+	go indexer.Run(node.Context())
 	go eduba.NewPublisher(api, node.OnDemandPinStore, ds, settings).Run(node.Context())
 	go eduba.NewCollaborators(api, node.Pinning, node.OnDemandPinStore, ds, node.OnDemandPinChecker, settings).Run(node.Context())
 	return nil

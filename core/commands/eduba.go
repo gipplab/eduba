@@ -39,6 +39,7 @@ invite code a node collaborates with everyone who accepts it.
 	Subcommands: map[string]*cmds.Command{
 		"nodes":    edubaNodesCmd,
 		"show":     edubaShowCmd,
+		"index":    edubaIndexCmd,
 		"peer":     edubaPeerCmd,
 		"collab":   edubaCollabCmd,
 		"unlisted": edubaUnlistedCmd,
@@ -129,6 +130,7 @@ type EdubaFileOutput struct {
 type EdubaShowOutput struct {
 	Name  string `json:",omitempty"`
 	Files []EdubaFileOutput
+	Index string `json:",omitempty"`
 }
 
 var edubaShowCmd = &cmds.Command{
@@ -168,6 +170,9 @@ node, and the node that one had it from if it passed the file on.
 				Origin: file.Origin.String(),
 			})
 		}
+		if state.Index.Defined() {
+			out.Index = state.Index.String()
+		}
 		return res.Emit(&out)
 	},
 	Encoders: cmds.EncoderMap{
@@ -187,6 +192,71 @@ node, and the node that one had it from if it passed the file on.
 					fmt.Fprintf(w, "  origin=%s", file.Origin)
 				}
 				fmt.Fprintln(w)
+			}
+			return nil
+		}),
+	},
+}
+
+type EdubaIndexedFileOutput struct {
+	Cid  string
+	Path string `json:",omitempty"`
+}
+
+type EdubaIndexOutput struct {
+	Files []EdubaIndexedFileOutput
+}
+
+var edubaIndexCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "List the single files of an Eduba node.",
+		ShortDescription: `
+Lists every file that the peer added itself, also the ones inside folders, so
+that they can be searched by name.
+
+Without a peer ID this lists the files of this node. Nothing is listed for a
+peer that has Eduba.Search switched off.
+`,
+	},
+	Arguments: []cmds.Argument{
+		cmds.StringArg("peer", false, false, "Peer ID of the node. Default: this node."),
+	},
+	Type: EdubaIndexOutput{},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		n, err := cmdenv.GetNode(env)
+		if err != nil {
+			return err
+		}
+		api, err := cmdenv.GetApi(env, req)
+		if err != nil {
+			return err
+		}
+
+		var files []eduba.IndexedFile
+		if len(req.Arguments) == 0 {
+			files, err = eduba.OwnIndex(req.Context, api, n.OnDemandPinStore, n.Repo.Datastore())
+		} else {
+			var id peer.ID
+			if id, err = edubaPeerArg(req); err != nil {
+				return err
+			}
+			files, err = eduba.ReadIndex(req.Context, api, id)
+		}
+		if err != nil {
+			return err
+		}
+
+		out := EdubaIndexOutput{Files: make([]EdubaIndexedFileOutput, 0, len(files))}
+		for _, file := range files {
+			out.Files = append(out.Files, EdubaIndexedFileOutput{Cid: file.Cid.String(), Path: file.Path})
+		}
+		return res.Emit(&out)
+	},
+	Encoders: cmds.EncoderMap{
+		cmds.Text: cmds.MakeTypedEncoder(func(req *cmds.Request, w io.Writer, out *EdubaIndexOutput) error {
+			for _, file := range out.Files {
+				fmt.Fprintf(w, "%s  path=%q\n", file.Cid, file.Path)
 			}
 			return nil
 		}),

@@ -98,6 +98,7 @@ A click on a file then leads to the gateway under the address the UI was opened 
 - A list of other nodes that stay in view until they are forgotten: `ipfs eduba peer`.
 - Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`. A file that a collaborator stops listing waits before it goes: `ipfs eduba unlisted` and [`Eduba.DropDelay`](config.md#edubadropdelay).
 - Trust in selected collaborators, see below: `ipfs eduba trust`. It extends a collaboration to the files that node took from others.
+- An index of the single files behind what a node added, so that others find them by name, see [below](#search): `ipfs eduba index` and [`Eduba.Search`](config.md#edubasearch).
 - An invite code, see below: `ipfs eduba invite`. With it this node collaborates with everyone who accepts it.
 - The launcher `bin/eduba`, with `bin/eduba.cmd` for a download on Windows. In a download it opens the UI in the browser, see [`EDUBA_BROWSER`](environment-variables.md#eduba_browser).
 - Downloads for macOS, Linux and Windows, see the [README](../README.md#install). `bin/eduba-dist` packs them. The workflow `.github/workflows/eduba-build.yml`, started by hand in the Actions tab, builds them, starts each one on its own platform and publishes them as a release. It does not publish when a test in `.github/workflows/eduba-test.yml` fails.
@@ -114,7 +115,7 @@ A browser leaves out empty folders and follows symbolic links, so a folder that 
 Files added in the UI are added with a pin, which `ipfs pin ondemand add --adopt` hands over to the checker. This node keeps them until it has to make room for files that matter more.
 
 A list shows its first 10 entries, and "Show more" at its end adds as many again. Next to it, "per page" changes that to 20, 50 or 100, which the browser remembers. That holds for the files of this node, for what is in a folder and for the files of another node.
-With more than 10 files a field above the list finds the files of this node: by a part of their name, by six or more characters of their CID, or by a link to them.
+The field above the list finds files on every node that is listed, see [below](#search).
 The page asks the node about copies and folders only for the entries it shows, so "Check now" counts the copies of those. It also has the node check them again, `ipfs pin ondemand check`, so that the count stays after the page is loaded anew.
 
 A click on the name of a file opens it through the gateway of this node. A click on a folder shows what it holds.
@@ -136,9 +137,25 @@ Next to its name a node shows how many CIDs it lists, and how many of the files 
 A file of another node that is added from there is registered like any other, with `--from` set to that node.
 The two rings on a node start a collaboration, `ipfs eduba collab add`. Its cross then ends the collaboration first.
 On a collaborator three rings take their place. They trust that node further, `ipfs eduba trust add`, and light up: this node then also replicates what that node took from others. Such a file names both nodes, as in "third via host", and a click copies the peer ID of the first.
-The two pages on one of its files add that file alone. What was added here has a filled orange icon: an entry that says "added by you", and everything in it when it is a folder. One that this node took from another node says "in your files".
+The two pages on one of its files add that file alone. What was added here has a filled orange icon: an entry that says "added by you", everything in it when it is a folder, and a file that is listed by itself but is "in one of your folders". One that this node took from another node says "in your files".
 In the files of this node, a file taken from another node shows the name of that node brighter than the name of this one.
 Removing a file that a collaborator lists blocks it, `ipfs eduba block add`.
+
+## Search
+
+The field finds a file by words that are all in its name, by six or more characters of its CID, or by a link to it.
+The files of this node come first. Below them are the files inside its folders, and what other nodes have. A file that several nodes have is there once.
+
+A folder is one entry in the list of a node and says nothing about its files. A visible node therefore publishes an index of all single files it added itself. `ipfs eduba index` shows the index of this node, and `ipfs eduba index <peer ID>` that of another one.
+A search covers the nodes under "Other nodes" that were reached. Of a node without an index it finds only the entries of its list.
+A new file is found on other nodes after a few minutes, since they cache the name of a node for up to 5 minutes.
+
+An index holds up to 100,000 files and 8 MB before it is compressed. The files beyond that are left out.
+[`Eduba.Search`](config.md#edubasearch) switches the index off:
+
+```console
+$ ipfs config --json Eduba.Search false
+```
 
 ## How long a copy stays
 

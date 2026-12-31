@@ -11,6 +11,7 @@ This release was brought to you by the [Shipyard](https://ipshipyard.com/) team.
 - [Overview](#overview)
 - [🔦 Highlights](#-highlights)
   - [Experimental on-demand pinning](#experimental-on-demand-pinning)
+  - [Search for files on Eduba nodes](#search-for-files-on-eduba-nodes)
 - [📝 Changelog](#-changelog)
 - [👨‍👩‍👧‍👦 Contributors](#-contributors)
 
@@ -74,6 +75,16 @@ Configuration at [`OnDemandPinning`](https://github.com/ipfs/kubo/blob/master/do
 
 See [experimental features](https://github.com/ipfs/kubo/blob/master/docs/experimental-features.md#on-demand-pinning)
 for full documentation.
+
+#### Search for files on Eduba nodes
+
+A visible Eduba node now publishes an index of the single files it added, also those inside folders. The field in the UI and `ipfs eduba index` find them by name on every node that is listed. [`Eduba.Search`](https://github.com/gipplab/eduba/blob/master/docs/config.md#edubasearch) is on by default and switches the index off:
+
+```console
+$ ipfs config --json Eduba.Search false
+```
+
+See [Search](https://github.com/gipplab/eduba/blob/master/docs/eduba.md#search).
 
 ### 📝 Changelog
 

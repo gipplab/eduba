@@ -22,6 +22,7 @@ import (
 	"github.com/ipfs/boxo/files"
 	"github.com/ipfs/boxo/ipld/merkledag"
 	"github.com/ipfs/boxo/ipns"
+	"github.com/ipfs/boxo/path"
 	"github.com/ipfs/go-cid"
 	coreiface "github.com/ipfs/kubo/core/coreiface"
 	"github.com/ipfs/kubo/core/coreiface/options"
@@ -44,8 +45,9 @@ const (
 // MarkerCid is the CID of the file that every visible node pins.
 var MarkerCid = merkledag.NewRawNode([]byte(marker)).Cid()
 
-// ErrVersion is returned for a state that this version cannot read.
-var ErrVersion = errors.New("state has an unknown version")
+// ErrVersion is returned for what another version of Eduba published and this
+// one cannot read.
+var ErrVersion = errors.New("unknown version")
 
 // State is what a visible node publishes under its IPNS name.
 type State struct {
@@ -57,6 +59,9 @@ type State struct {
 	// a proof for every invite of another node that it accepted.
 	Invite   []byte   `json:",omitempty"`
 	Accepted [][]byte `json:",omitempty"`
+
+	// Index is the file with the single files of the node, for those who search.
+	Index cid.Cid `json:",omitzero"`
 }
 
 // File is a CID that the node has registered for on-demand pinning.
@@ -102,17 +107,25 @@ func Read(ctx context.Context, api coreiface.CoreAPI, id peer.ID, opts ...option
 	if err != nil {
 		return State{}, fmt.Errorf("resolving the name of %s: %w", id, err)
 	}
-	node, err := api.Unixfs().Get(ctx, p)
+	file, err := openFile(ctx, api, p)
 	if err != nil {
 		return State{}, fmt.Errorf("fetching the state of %s: %w", id, err)
 	}
-	defer node.Close()
+	defer file.Close()
+	return decode(file)
+}
 
+func openFile(ctx context.Context, api coreiface.CoreAPI, p path.Path) (files.File, error) {
+	node, err := api.Unixfs().Get(ctx, p)
+	if err != nil {
+		return nil, err
+	}
 	file, ok := node.(files.File)
 	if !ok {
-		return State{}, fmt.Errorf("%s publishes something else under its name", id)
+		node.Close()
+		return nil, files.ErrNotReader
 	}
-	return decode(file)
+	return file, nil
 }
 
 // decode reads a state that another node wrote.
@@ -122,7 +135,7 @@ func decode(r io.Reader) (State, error) {
 		return State{}, fmt.Errorf("decoding state: %w", err)
 	}
 	if state.Version != stateVersion {
-		return State{}, fmt.Errorf("%w: %d", ErrVersion, state.Version)
+		return State{}, fmt.Errorf("decoding state: %w: %d", ErrVersion, state.Version)
 	}
 	for _, file := range state.Files {
 		if !file.Cid.Defined() {

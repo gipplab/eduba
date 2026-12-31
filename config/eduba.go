@@ -23,4 +23,8 @@ type Eduba struct {
 	// DropDelay is how long a file stays after the collaborator it was taken
 	// from stopped listing it.
 	DropDelay OptionalDuration `json:",omitempty"`
+
+	// Search lists the single files behind what this node added, also the
+	// ones inside folders, so that other nodes find them by name.
+	Search Flag `json:",omitempty"`
 }

@@ -40,11 +40,12 @@
 
       <ul id="jobs" aria-live="polite"></ul>
 
+      <input id="filter" type="text" autocomplete="off" spellcheck="false"
+             placeholder="Find a file on any node" aria-label="Find a file on any node by its name or CID">
+
       <p id="empty" hidden>No files yet. Add some, or drop them anywhere on this page.</p>
 
       <div id="list" hidden>
-        <input id="filter" type="text" autocomplete="off" spellcheck="false"
-               placeholder="Find a file" aria-label="Find a file by its name or CID" hidden>
         <table>
           <tbody id="files"></tbody>
         </table>
@@ -59,6 +60,10 @@
           <button id="check" class="icon" type="button" title="Check now" aria-label="Check now"></button>
         </div>
       </div>
+
+      <table>
+        <tbody id="results"></tbody>
+      </table>
     </section>
 
     <section class="others">

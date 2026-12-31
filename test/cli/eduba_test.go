@@ -71,6 +71,13 @@ func edubaRegister(node *harness.Node, content, name string, args ...string) str
 	return cid
 }
 
+// edubaPublished is the state that reader finds under the name of id now. "eduba
+// show" may answer from the name cache.
+func edubaPublished(reader *harness.Node, id string) string {
+	state := reader.RunIPFS("name", "resolve", "--nocache", "/ipns/"+id).Stdout.Trimmed()
+	return reader.RunIPFS("cat", state).Stdout.String()
+}
+
 func TestEdubaVisible(t *testing.T) {
 	t.Parallel()
 	marker := eduba.MarkerCid.String()
@@ -375,13 +382,10 @@ func TestEdubaTrust(t *testing.T) {
 			assert.Equal(ct, 0, added.ExitCode(), added.Stderr.String())
 		}, 2*time.Minute, time.Second)
 	}
-	// waits for what a node publishes. "eduba show" may answer from the name
-	// cache, this reads the state as it is now.
 	publishes := func(reader *harness.Node, id, entry string) {
 		t.Helper()
 		require.EventuallyWithT(t, func(ct *assert.CollectT) {
-			state := reader.RunIPFS("name", "resolve", "--nocache", "/ipns/"+id).Stdout.Trimmed()
-			assert.Contains(ct, reader.RunIPFS("cat", state).Stdout.String(), entry)
+			assert.Contains(ct, edubaPublished(reader, id), entry)
 		}, time.Minute, time.Second)
 	}
 

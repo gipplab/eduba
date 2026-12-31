@@ -106,6 +106,9 @@ body.dropping::after {
 table { display: block; margin-top: 14px; }
 tbody { display: grid; grid-template-columns: minmax(170px, 1fr) auto auto; }
 #files { grid-template-columns: minmax(170px, 1fr) minmax(0, max-content) auto auto; }
+/* where a file was found can be a long path, which leaves the name its room */
+#results { grid-template-columns: minmax(170px, 1fr) fit-content(50%) auto; }
+#results .note { overflow: hidden; text-overflow: ellipsis; }
 tr { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; border-bottom: 1px solid var(--rule); }
 
 td { padding: 11px 16px 11px 0; white-space: nowrap; }
@@ -278,4 +281,5 @@ body.dropping #drop { border-color: var(--gold); color: var(--ink); }
   .offered .name { padding-bottom: 0; }
   .offered .note { grid-area: 2 / 1; padding-top: 0; padding-left: 46px; }
   .offered .actions { grid-area: 1 / 2 / span 2; }
+  #results .offered .note { padding-left: 23px; white-space: normal; overflow-wrap: anywhere; }
 }
