@@ -2471,7 +2471,8 @@ this differs from ipfs-cluster replication.
 ### `OnDemandPinning.ReplicationTargetMin`
 
 Pin when fewer than this many providers are found in the DHT (excluding the
-local node).
+local node). A single lookup may miss some, so a provider counts for 6 hours
+after it was last found.
 
 Default: `5`
 
@@ -2480,8 +2481,8 @@ Type: `optionalInteger`
 ### `OnDemandPinning.ReplicationTargetMax`
 
 Start the unpin grace period only when more than this many providers are found
-(excluding the local node). Between min and max (inclusive) the checker does
-nothing. Must be >= `ReplicationTargetMin`.
+(excluding the local node) by the latest lookup. Between min and max
+(inclusive) the checker does nothing. Must be >= `ReplicationTargetMin`.
 
 Default: `7`
 

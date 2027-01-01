@@ -61,11 +61,11 @@ function displayName (cid, name) {
   return (metadata.get(cid) ?? mirrored.get(cid))?.Title || name
 }
 
-// The other copies the node counted at its last check, if that check got an answer.
+// The other copies the node knows of, if its last check got an answer.
 function counted (file) {
-  // these results leave LastProviderCount untouched
+  // these results leave the count untouched
   const stale = !file.LastResult || ['error', 'lookup-unknown', 'user-pin'].includes(file.LastResult)
-  return stale ? undefined : file.LastProviderCount
+  return stale ? undefined : file.KnownProviders
 }
 
 function describe (file) {
@@ -1130,7 +1130,8 @@ async function checkNow () {
   const button = $('check')
   button.disabled = true
   try {
-    for (const file of await countNow(some)) live.set(file.Cid, file.Providers)
+    // a count may miss copies that the node knows of
+    for (const file of await countNow(some)) live.set(file.Cid, Math.max(file.Providers, file.KnownProviders ?? 0))
     // the node checks them as well, so its own count is up to date when these are dropped
     await api('pin/ondemand/check', some.map((file) => ['arg', file.Cid]))
     clearTimeout(expiry)

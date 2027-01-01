@@ -193,7 +193,7 @@ func TestPinOnDemand(t *testing.T) {
 		require.Equal(t, cid, nodes[0].IPFSAddStr(content))
 		require.EventuallyWithT(t, func(ct *assert.CollectT) {
 			nodes[1].IPFS("pin", "ondemand", "check", cid)
-			assert.Contains(ct, onDemandRecord(nodes[1], cid), `"LastProviderCount":1`)
+			assert.Contains(ct, onDemandRecord(nodes[1], cid), `"LastProviderCount":1,"KnownProviders":1`)
 		}, time.Minute, time.Second)
 
 		unknown := nodes[1].RunIPFS("pin", "ondemand", "check", nodes[0].IPFSAddStr("not registered"))

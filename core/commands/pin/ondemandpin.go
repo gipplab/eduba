@@ -306,6 +306,7 @@ type OnDemandLsOutput struct {
 	Providers         *int   `json:"Providers,omitempty"` // live lookup only
 	ProvidersUnknown  bool   `json:"ProvidersUnknown,omitempty"`
 	LastProviderCount *int   `json:"LastProviderCount,omitempty"`
+	KnownProviders    *int   `json:"KnownProviders,omitempty"` // of the last 6 hours
 	LastCheckedAt     string `json:"LastCheckedAt,omitempty"`
 	LastResult        string `json:"LastResult,omitempty"`
 	LastAboveTarget   string `json:"LastAboveTarget,omitempty"`
@@ -321,6 +322,8 @@ var listOnDemandPinCmd = &cmds.Command{
 		Tagline: "List on-demand pins.",
 		ShortDescription: `
 Lists registered CIDs with last check result, provider count, and unpin time.
+A check may miss providers, so known-providers counts what the checks of the
+last 6 hours found together.
 Use --live for a fresh DHT provider count (requires content routing).
 With --num-providers a live count ends once it has found that many, which
 is quicker for content that has many providers.
@@ -443,8 +446,8 @@ is quicker for content that has many providers.
 				out.LastCheckedAt = rec.LastCheckedAt.Format(time.RFC3339)
 			}
 			if rec.LastResult != "" || !rec.LastCheckedAt.IsZero() {
-				count := rec.LastProviderCount
-				out.LastProviderCount = &count
+				count, known := rec.LastProviderCount, rec.KnownProviders()
+				out.LastProviderCount, out.KnownProviders = &count, &known
 			}
 			if !rec.LastAboveTarget.IsZero() {
 				out.LastAboveTarget = rec.LastAboveTarget.Format(time.RFC3339)
@@ -491,7 +494,7 @@ is quicker for content that has many providers.
 			} else if out.ProvidersUnknown {
 				fmt.Fprintf(w, "  providers=unknown")
 			} else if out.LastProviderCount != nil {
-				fmt.Fprintf(w, "  last-providers=%d", *out.LastProviderCount)
+				fmt.Fprintf(w, "  last-providers=%d  known-providers=%d", *out.LastProviderCount, *out.KnownProviders)
 			}
 			if out.LastResult != "" {
 				fmt.Fprintf(w, "  result=%s", out.LastResult)

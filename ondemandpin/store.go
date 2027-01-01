@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -38,6 +39,36 @@ type Record struct {
 	LastResult        string    `json:"LastResult,omitempty"`
 	Seen              uint64    `json:"Seen,omitempty"` // bytes of the content that were seen when it turned out not to fit
 	CreatedAt         time.Time `json:"CreatedAt"`
+
+	// Sightings are the providers that recent lookups found, the latest first.
+	Sightings []Sighting `json:"Sightings,omitempty"`
+}
+
+// A Sighting is when a lookup last found a provider.
+type Sighting struct {
+	ID peer.ID
+	At time.Time
+}
+
+// KnownProviders counts what the lookups of the last providerMemory found
+// together, which is at least what the last one found.
+func (r *Record) KnownProviders() int {
+	return max(r.LastProviderCount, len(r.Sightings))
+}
+
+// remember adds the providers that a lookup found to the sightings, and keeps the
+// latest up to limit.
+func (r *Record) remember(providers []peer.ID, now time.Time, limit int) {
+	sightings := make([]Sighting, 0, len(providers)+len(r.Sightings))
+	for _, id := range providers {
+		sightings = append(sightings, Sighting{ID: id, At: now})
+	}
+	for _, s := range r.Sightings {
+		if now.Sub(s.At) < providerMemory && !slices.Contains(providers, s.ID) {
+			sightings = append(sightings, s)
+		}
+	}
+	r.Sightings = sightings[:min(len(sightings), limit)]
 }
 
 type Store struct {

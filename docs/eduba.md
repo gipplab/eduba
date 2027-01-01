@@ -130,6 +130,7 @@ The link to an entry inside a folder leads through that folder and ends with the
 
 Next to the name of a file is the name of the node it came from, which for a file that was added here is this node. A click on it copies the peer ID of that node.
 The first icon is this device, the others are copies on other nodes. As many are drawn as `OnDemandPinning.ReplicationTargetMin` asks for, and a plus stands for more.
+Every IPFS node that provides the file counts, whether it runs Eduba or not, for 6 hours after it was last found.
 The node stops counting once a file has enough copies. While the UI is open it asks the node if such a file has one more, each file at most once an hour, with `ipfs pin ondemand ls --live --num-providers`.
 An outlined icon is a copy that is still needed: fewer than `OnDemandPinning.ReplicationTargetMin` other nodes provide the file.
 A grey one with a question mark is a copy the node does not know about: it has not asked the network yet, or got no answer.

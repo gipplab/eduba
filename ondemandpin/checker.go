@@ -37,6 +37,11 @@ const (
 	lookupParallelism     = 8
 	stableCheckMultiplier = 2
 	rankedLookupLimit     = 64
+
+	// providerMemory is how long a provider counts after a lookup found it,
+	// since a single lookup may miss some. It adds little to the 48h for which
+	// the DHT lists a provider that is gone.
+	providerMemory = 6 * time.Hour
 )
 
 type PinOwnership struct {
@@ -242,13 +247,15 @@ func (c *Checker) checkRecord(ctx context.Context, rec *Record, immediate bool) 
 
 	rec.LastProviderCount = count
 	rec.CloserProviders = unpinRank(c.selfID, providers, rec.Cid)
+	rec.remember(providers, c.now(), c.replicationMax+1)
+	known := rec.KnownProviders()
 	switch {
-	case count < c.replicationMin:
-		if err := c.handleUnderReplicated(ctx, lookupCtx, endLookup, rec, count, own); err != nil {
+	case known < c.replicationMin:
+		if err := c.handleUnderReplicated(ctx, lookupCtx, endLookup, rec, known, own); err != nil {
 			c.recordFailure(ctx, rec, err)
 			return
 		}
-	case count > c.replicationMax:
+	case count > c.replicationMax: // only what was found just now makes a copy surplus
 		if err := c.handleWellReplicated(ctx, lookupCtx, rec, count, own); err != nil {
 			c.recordFailure(ctx, rec, err)
 			return
@@ -592,8 +599,7 @@ func Drop(ctx context.Context, store *Store, pinner pin.Pinner, api coreiface.Pi
 	return nil
 }
 
-// CountProviders counts providers excluding self. Asks for max+2 results so
-// self can take a slot and we can still see max+1 others.
+// CountProviders counts providers excluding self.
 // When needOverMax is false, cancels once count >= min; otherwise only once count > max.
 // ok is false if the lookup was cancelled before reaching min providers.
 func CountProviders(ctx context.Context, cr routing.ContentRouting, selfID peer.ID, c cid.Cid, min, max int, needOverMax bool) (count int, ok bool) {
@@ -606,7 +612,9 @@ func countedProviders(ctx context.Context, cr routing.ContentRouting, selfID pee
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	ch := cr.FindProvidersAsync(ctx, c, max+2)
+	// No limit here: routers that work in parallel may report the same provider,
+	// and every report would count towards it.
+	ch := cr.FindProvidersAsync(ctx, c, 0)
 	seen := make(map[peer.ID]struct{})
 	done := false
 	for pi := range ch {

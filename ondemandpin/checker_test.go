@@ -1,8 +1,10 @@
 package ondemandpin
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -57,7 +59,7 @@ func (m *mockRouting) FindProvidersAsync(ctx context.Context, c cid.Cid, limit i
 		provs := m.providers[c]
 		m.mu.Unlock()
 		for i, pi := range provs {
-			if i >= limit {
+			if limit > 0 && i >= limit {
 				break
 			}
 			select {
@@ -230,7 +232,7 @@ func newTestChecker(t *testing.T) (*Checker, *Store, *mockRouting, *mockPins, *f
 func providers(n int) []peer.ID {
 	out := make([]peer.ID, n)
 	for i := range out {
-		out[i] = peer.ID(string(rune('a' + i)))
+		out[i] = peer.ID([]byte{mh.IDENTITY, 1, byte(i)})
 	}
 	return out
 }
@@ -257,7 +259,7 @@ func TestCheckerPinsBelowTarget(t *testing.T) {
 	c := testCID(t, "under-replicated")
 
 	require.NoError(t, store.Add(ctx, c))
-	r.setProviders(c, peer.ID("p1"), peer.ID("p2"))
+	r.setProviders(c, providers(2)...)
 
 	checker.checkAll(ctx)
 
@@ -292,7 +294,7 @@ func TestCheckerUnpinsAfterGracePeriod(t *testing.T) {
 	c := testCID(t, "recovering")
 
 	require.NoError(t, store.Add(ctx, c))
-	r.setProviders(c, peer.ID("p1"))
+	r.setProviders(c, providers(1)...)
 	checker.checkAll(ctx)
 	require.True(t, p.isPinned(c))
 
@@ -353,7 +355,7 @@ func TestCheckerSkipsPinCreatedDuringLookup(t *testing.T) {
 
 	c := testCID(t, "raced")
 	require.NoError(t, store.Add(ctx, c))
-	r.setProviders(c, peer.ID("p1"))
+	r.setProviders(c, providers(1)...)
 
 	checker.checkAll(ctx)
 
@@ -409,7 +411,7 @@ func (r *emitThenBlockRouting) FindProvidersAsync(ctx context.Context, _ cid.Cid
 	go func() {
 		defer close(ch)
 		for i, id := range r.providers {
-			if i >= limit {
+			if limit > 0 && i >= limit {
 				break
 			}
 			select {
@@ -461,6 +463,46 @@ func TestCountProvidersEarlyExit(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, 8, count)
 	assert.Less(t, int(rMax.emitted.Load()), 20)
+}
+
+// Routers that work in parallel may report the same provider.
+func TestCountProvidersCountsEachOnce(t *testing.T) {
+	r, c := newMockRouting(), testCID(t, "reported twice")
+	r.setProviders(c, append(providers(8), providers(8)...)...)
+	slices.SortFunc(r.providers[c], func(a, b peer.AddrInfo) int { return cmp.Compare(a.ID, b.ID) })
+
+	count, ok := CountProviders(t.Context(), r, peer.ID("self"), c, 5, 7, true)
+	require.True(t, ok)
+	assert.Equal(t, 8, count)
+}
+
+// A provider that a lookup misses still counts for a while, but not as a reason
+// to unpin.
+func TestCheckerRemembersProviders(t *testing.T) {
+	checker, store, r, p, clock, _ := newTestChecker(t) // min=5, max=7
+	c, all := testCID(t, "missed"), providers(10)
+	require.NoError(t, store.Add(t.Context(), c))
+	check := func(after time.Duration, found []peer.ID) *Record {
+		clock.Advance(after)
+		r.setProviders(c, found...)
+		checker.checkAll(t.Context())
+		return mustGet(t, store, c)
+	}
+
+	check(0, all[:5])
+	rec := check(time.Hour, all[:2])
+	assert.Equal(t, 2, rec.LastProviderCount)
+	assert.Equal(t, 5, rec.KnownProviders())
+	assert.False(t, p.isPinned(c))
+
+	rec = check(providerMemory-time.Hour, all[1:3])
+	assert.Equal(t, 3, rec.KnownProviders(), "three of the first five are forgotten")
+	assert.True(t, p.isPinned(c))
+
+	check(time.Hour, all[:5])
+	rec = check(time.Hour, all[5:])
+	assert.Equal(t, 8, rec.KnownProviders(), "no more are kept than it takes to exceed the target")
+	assert.Equal(t, "deadband", rec.LastResult)
 }
 
 func TestCheckerSkipsWhenProviderCountUnknown(t *testing.T) {
@@ -535,7 +577,7 @@ func TestPinContextHasNoCheckTimeout(t *testing.T) {
 
 	c := testCID(t, "pin-ctx")
 	require.NoError(t, store.Add(ctx, c))
-	r.setProviders(c, peer.ID("p1"))
+	r.setProviders(c, providers(1)...)
 
 	checker.checkAll(ctx)
 	require.NotNil(t, pins.pinCtx)
@@ -588,7 +630,7 @@ func TestCheckerBackoffSkipsUntilDue(t *testing.T) {
 
 	c := testCID(t, "backoff")
 	require.NoError(t, store.Add(ctx, c))
-	r.setProviders(c, peer.ID("p1"))
+	r.setProviders(c, providers(1)...)
 
 	checker.checkAll(ctx)
 	assert.False(t, pins.isPinned(c))
@@ -625,7 +667,7 @@ func TestCheckerDryRunDoesNotPinOrUnpin(t *testing.T) {
 
 	c := testCID(t, "dry-run")
 	require.NoError(t, store.Add(ctx, c))
-	r.setProviders(c, peer.ID("p1"), peer.ID("p2"))
+	r.setProviders(c, providers(2)...)
 
 	checker.checkAll(ctx)
 	assert.False(t, p.isPinned(c))
@@ -743,7 +785,7 @@ func TestCheckerUnpinDisabledNeverUnpins(t *testing.T) {
 
 	c := testCID(t, "unpin-disabled")
 	require.NoError(t, store.Add(ctx, c))
-	r.setProviders(c, peer.ID("p1"))
+	r.setProviders(c, providers(1)...)
 
 	checker.checkAll(ctx)
 	require.True(t, p.isPinned(c), "under-replicated CID must still be pinned")
@@ -771,7 +813,7 @@ func TestEnqueueIsReliable(t *testing.T) {
 
 	c := testCID(t, "enqueue-me")
 	require.NoError(t, store.Add(ctx, c))
-	r.setProviders(c, peer.ID("p1"))
+	r.setProviders(c, providers(1)...)
 
 	rec := mustGet(t, store, c)
 	rec.NextCheckAt = clock.Now().Add(24 * time.Hour)

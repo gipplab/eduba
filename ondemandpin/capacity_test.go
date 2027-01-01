@@ -128,6 +128,9 @@ func TestStandingCountsOnNoOtherCopy(t *testing.T) {
 	unknown := &Record{From: n.other, LastProviderCount: 2, CloserProviders: 1, FailureCount: 1}
 	assert.Equal(t, last, n.standing(unknown), "a failed check says nothing about the copies")
 
+	missed := &Record{From: n.other, LastProviderCount: 1, CloserProviders: 1, Sightings: make([]Sighting, 3)}
+	assert.Equal(t, n.rank(n.other, 1), n.standing(missed), "only the copies that the last check found count")
+
 	backed := &Record{From: n.other, LastProviderCount: 2, CloserProviders: 1}
 	assert.Equal(t, n.rank(n.other, 2), n.standing(backed))
 }
