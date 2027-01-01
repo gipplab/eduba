@@ -63,6 +63,7 @@ config file at runtime.
     - [`Eduba.Alias`](#edubaalias)
     - [`Eduba.ShareGateway`](#edubasharegateway)
     - [`Eduba.DropDelay`](#edubadropdelay)
+    - [`Eduba.RememberNodes`](#edubaremembernodes)
     - [`Eduba.Search`](#edubasearch)
     - [`Eduba.AI`](#edubaai)
       - [`Eduba.AI.Endpoint`](#edubaaiendpoint)
@@ -1367,6 +1368,24 @@ The option is read with every list, so a change applies without a restart.
 Default: `"72h"`
 
 Type: `optionalDuration`
+
+### `Eduba.RememberNodes`
+
+Whether this node remembers the other nodes it has seen, so that its UI still lists them with their files while they are offline. `ipfs eduba peer seen` shows them, and `ipfs eduba peer rm` forgets one.
+
+It keeps the name of a node, when it was [last seen](eduba.md#how-the-ui-maps-to-the-node), and where its list of files is. That stays in the datastore of this node and is never published. The list itself is not pinned, so a garbage collection can remove it. A node that is no longer visible is forgotten.
+
+To forget all of them and remember no more:
+
+```console
+$ ipfs config --json Eduba.RememberNodes false
+```
+
+Nodes that were added, and collaborators, stay listed in any case. The change applies at once, and the stored entries are deleted within 5 minutes.
+
+Default: `true`
+
+Type: `flag`
 
 ### `Eduba.Search`
 

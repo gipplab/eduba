@@ -12,6 +12,7 @@ This release was brought to you by the [Shipyard](https://ipshipyard.com/) team.
 - [🔦 Highlights](#-highlights)
   - [Experimental on-demand pinning](#experimental-on-demand-pinning)
   - [Search for files on Eduba nodes](#search-for-files-on-eduba-nodes)
+  - [Eduba nodes that are offline stay listed](#eduba-nodes-that-are-offline-stay-listed)
 - [📝 Changelog](#-changelog)
 - [👨‍👩‍👧‍👦 Contributors](#-contributors)
 
@@ -85,6 +86,14 @@ $ ipfs config --json Eduba.Search false
 ```
 
 With a key for the Gemini API, `ipfs eduba ai set` has an AI add titles and keywords to the index. The files of the node are then sent to Google. This is off without a key, and `ipfs eduba ai rm` switches it off again. See [Search](https://github.com/gipplab/eduba/blob/master/docs/eduba.md#search).
+
+#### Eduba nodes that are offline stay listed
+
+An Eduba node remembers the other nodes it has seen. Its UI lists one that is offline with its files and when it was seen, also after a restart, and `ipfs eduba peer seen` shows all of them. This stays on the node and is never published. [`Eduba.RememberNodes`](https://github.com/gipplab/eduba/blob/master/docs/config.md#edubaremembernodes) is on by default and switches it off:
+
+```console
+$ ipfs config --json Eduba.RememberNodes false
+```
 
 ### 📝 Changelog
 

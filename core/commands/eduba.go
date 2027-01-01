@@ -7,12 +7,16 @@ import (
 	"strings"
 	"time"
 
+	offlineroute "github.com/ipfs/boxo/routing/offline"
 	"github.com/ipfs/go-cid"
 	cmds "github.com/ipfs/go-ipfs-cmds"
 	"github.com/ipfs/kubo/config"
+	"github.com/ipfs/kubo/core"
 	cmdenv "github.com/ipfs/kubo/core/commands/cmdenv"
 	"github.com/ipfs/kubo/eduba"
+	irouting "github.com/ipfs/kubo/routing"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/routing"
 )
 
 const (
@@ -132,9 +136,30 @@ type EdubaFileOutput struct {
 }
 
 type EdubaShowOutput struct {
-	Name  string `json:",omitempty"`
-	Files []EdubaFileOutput
-	Index string `json:",omitempty"`
+	Name   string `json:",omitempty"`
+	Files  []EdubaFileOutput
+	Index  string `json:",omitempty"`
+	SeenAt string // when the node last renewed its name
+}
+
+func edubaShowOutput(state eduba.State) EdubaShowOutput {
+	out := EdubaShowOutput{
+		Name:   state.Name,
+		Files:  make([]EdubaFileOutput, 0, len(state.Files)),
+		SeenAt: state.Renewed.Format(time.RFC3339),
+	}
+	for _, file := range state.Files {
+		out.Files = append(out.Files, EdubaFileOutput{
+			Cid:    file.Cid.String(),
+			Name:   file.Name,
+			From:   file.From.String(),
+			Origin: file.Origin.String(),
+		})
+	}
+	if state.Index.Defined() {
+		out.Index = state.Index.String()
+	}
+	return out
 }
 
 var edubaShowCmd = &cmds.Command{
@@ -152,7 +177,7 @@ node, and the node that one had it from if it passed the file on.
 	},
 	Type: EdubaShowOutput{},
 	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
-		api, err := cmdenv.GetApi(env, req)
+		collaborators, err := edubaCollaborators(req, env)
 		if err != nil {
 			return err
 		}
@@ -160,23 +185,11 @@ node, and the node that one had it from if it passed the file on.
 		if err != nil {
 			return err
 		}
-
-		state, err := eduba.Read(req.Context, api, id)
+		state, err := collaborators.Show(req.Context, id)
 		if err != nil {
 			return err
 		}
-		out := EdubaShowOutput{Name: state.Name, Files: make([]EdubaFileOutput, 0, len(state.Files))}
-		for _, file := range state.Files {
-			out.Files = append(out.Files, EdubaFileOutput{
-				Cid:    file.Cid.String(),
-				Name:   file.Name,
-				From:   file.From.String(),
-				Origin: file.Origin.String(),
-			})
-		}
-		if state.Index.Defined() {
-			out.Index = state.Index.String()
-		}
+		out := edubaShowOutput(state)
 		return res.Emit(&out)
 	},
 	Encoders: cmds.EncoderMap{
@@ -247,7 +260,7 @@ peer that has Eduba.Search switched off.
 			if id, err = edubaPeerArg(req); err != nil {
 				return err
 			}
-			files, err = eduba.ReadIndex(req.Context, api, id)
+			files, err = eduba.ReadIndex(req.Context, api, edubaRouter(req, n), id)
 		}
 		if err != nil {
 			return err
@@ -404,6 +417,14 @@ the reason if no files are sent right now. It does not show the key.
 	},
 }
 
+// edubaRouter asks no other node for a name if the command runs with --offline.
+func edubaRouter(req *cmds.Request, n *core.IpfsNode) routing.ValueStore {
+	if offline, _ := req.Options[OfflineOption].(bool); offline {
+		return offlineroute.NewOfflineRouter(irouting.DHTValueDatastore(n.Repo.Datastore()), n.RecordValidator)
+	}
+	return n.Routing
+}
+
 func edubaCollaborators(req *cmds.Request, env cmds.Environment) (*eduba.Collaborators, error) {
 	n, err := cmdenv.GetNode(env)
 	if err != nil {
@@ -418,7 +439,7 @@ func edubaCollaborators(req *cmds.Request, env cmds.Environment) (*eduba.Collabo
 		return nil, err
 	}
 	settings := func() config.Eduba { return cfg.Eduba }
-	return eduba.NewCollaborators(api, n.Pinning, n.OnDemandPinStore, n.Repo.Datastore(), n.OnDemandPinChecker, settings), nil
+	return eduba.NewCollaborators(api, edubaRouter(req, n), n.Pinning, n.OnDemandPinStore, n.Repo.Datastore(), n.OnDemandPinChecker, settings), nil
 }
 
 // edubaReplicating is edubaCollaborators for a command that starts a
@@ -445,12 +466,16 @@ var edubaPeerCmd = &cmds.Command{
 		ShortDescription: `
 A node that is added stays listed until it is removed, also while it cannot
 be reached. Starting a collaboration adds the node as well.
+
+This node also remembers the ones it has seen, for itself alone. Setting
+Eduba.RememberNodes = false in the config forgets them.
 `,
 	},
 	Subcommands: map[string]*cmds.Command{
-		"add": edubaPeerAddCmd,
-		"rm":  edubaPeerRmCmd,
-		"ls":  edubaPeerLsCmd,
+		"add":  edubaPeerAddCmd,
+		"rm":   edubaPeerRmCmd,
+		"ls":   edubaPeerLsCmd,
+		"seen": edubaPeerSeenCmd,
 	},
 }
 
@@ -531,6 +556,47 @@ var edubaPeerLsCmd = &cmds.Command{
 	Type:     EdubaNodeOutput{},
 	Run:      edubaPeerList((*eduba.Collaborators).Remembered),
 	Encoders: edubaNodeEncoders,
+}
+
+type EdubaSeenOutput struct {
+	ID string
+	EdubaShowOutput
+}
+
+var edubaPeerSeenCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "List the nodes that were seen, with what they published last.",
+		ShortDescription: `
+A node was seen when it last renewed its name. It does so every 4 hours while
+it runs, and with every change to its files. A node that is no longer visible
+is not listed.
+`,
+	},
+	Type: EdubaSeenOutput{},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		collaborators, err := edubaCollaborators(req, env)
+		if err != nil {
+			return err
+		}
+		seen, err := collaborators.Seen(req.Context)
+		if err != nil {
+			return err
+		}
+		for _, node := range seen {
+			out := EdubaSeenOutput{ID: node.ID.String(), EdubaShowOutput: edubaShowOutput(node.State)}
+			if err := res.Emit(&out); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
+	Encoders: cmds.EncoderMap{
+		cmds.Text: cmds.MakeTypedEncoder(func(req *cmds.Request, w io.Writer, out *EdubaSeenOutput) error {
+			_, err := fmt.Fprintf(w, "%s  seen-at=%s  alias=%q  entries=%d\n", out.ID, out.SeenAt, out.Name, len(out.Files))
+			return err
+		}),
+	},
 }
 
 var edubaCollabCmd = &cmds.Command{

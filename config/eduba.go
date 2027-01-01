@@ -29,6 +29,10 @@ type Eduba struct {
 	// from stopped listing it.
 	DropDelay OptionalDuration `json:",omitempty"`
 
+	// RememberNodes keeps the nodes that were seen in the list of other
+	// nodes while they are offline. The list stays on this node.
+	RememberNodes Flag `json:",omitempty"`
+
 	// Search lists the single files behind what this node added, also the
 	// ones inside folders, so that other nodes find them by name.
 	Search Flag `json:",omitempty"`

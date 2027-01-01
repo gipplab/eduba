@@ -9,6 +9,8 @@ const SIZES = [10, 20, 50, 100] // entries a list can show at a time, the first 
 const SIZE_KEY = 'per-page' // where the browser keeps that choice
 const TAIL = 6 // characters of an ID that are enough to tell it from others
 const INDEX_TTL = 2 * 60 * 1000
+const AWAY_AFTER = 5 * 60 * 60 * 1000 // a node that runs renews its name every 4 hours
+const NAME_TTL = 48 * 60 * 60 * 1000 // how long a name is valid without that
 const GOOGLE = 'generativelanguage.googleapis.com'
 const OWN = 'own' // names the list of the own files, as a peer ID or a path names another
 const RESULTS = 'results' // names the list of what the search finds beyond them
@@ -21,7 +23,7 @@ const opened = new Set() // places of the folders and nodes that are expanded
 const listings = new Map() // path -> entries, or the error from reading them
 const indexes = new Map() // OWN or a peer ID -> the single files of that node, as readIndex left them
 const shown = new Map() // list -> how many of its entries are drawn, once "Show more" added some
-const nodes = new Map() // peer ID -> what that node publishes: its Name, Files and Index
+const nodes = new Map() // peer ID -> what that node publishes: its Name, Files and Index, and when it was SeenAt
 let peers = new Set() // peer IDs of the nodes that were added and not forgotten
 let collaborators = new Set() // peer IDs of the nodes this one collaborates with
 let trusted = new Set() // peer IDs of the collaborators whose taken files are replicated too
@@ -81,6 +83,12 @@ function describe (file) {
 
 function day (iso) {
   return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
+}
+
+function ago (time) {
+  const hours = Math.floor((Date.now() - new Date(time)) / (60 * 60 * 1000))
+  const text = new Intl.RelativeTimeFormat('en')
+  return hours < 24 ? text.format(-hours, 'hour') : text.format(-Math.floor(hours / 24), 'day')
 }
 
 function size (n) {
@@ -380,16 +388,33 @@ function isYours (cid) {
   return own ? addedHere(own) : Boolean(catalog().get(cid)?.holders.has(OWN))
 }
 
-// The nodes that are listed: the collaborators, the added ones, then the others that were found.
+// Whether a node is offline by all that is known: it did not renew its name in time.
+function away (id, after = AWAY_AFTER) {
+  return nodes.has(id) && Date.now() - new Date(nodes.get(id).SeenAt) > after
+}
+
+// The name of a node that is gone has expired, so there is nothing left to read.
+function gone (id) {
+  return away(id, NAME_TTL)
+}
+
+function reachable () {
+  return [...nodes.keys()].filter((id) => !gone(id))
+}
+
+// The nodes that are listed: the collaborators, the added ones, then the others that were found,
+// with those that are away at the end.
 function known () {
-  return new Set([...collaborators, ...peers, ...nodes.keys()])
+  const found = [...nodes.keys()].sort((a, b) => away(a) - away(b))
+  return new Set([...collaborators, ...peers, ...found])
 }
 
 // A node opens like a folder and shows what it publishes.
 function nodeRow (id) {
   const listed = nodes.get(id)?.Files || []
   const joined = collaborators.has(id)
-  const tr = el('tr')
+  const further = trusted.has(id)
+  const tr = el('tr', away(id) ? 'away' : '')
   tr.dataset.key = id
 
   const td = el('td', 'name')
@@ -397,12 +422,15 @@ function nodeRow (id) {
   button.title = id
   td.append(button)
 
-  // a folder is one entry however much it holds, so the count names CIDs, not files
-  const notes = [nodes.has(id) ? `${listed.length.toLocaleString()} ${listed.length === 1 ? 'CID' : 'CIDs'}` : 'not reached']
+  // a folder is one entry however much it holds, so the count names CIDs, not files.
+  // A garbage collection may have taken the list of a node that is away.
+  const notes = []
+  if (joined) notes.push(further ? 'trusted' : 'collaborating')
+  if (!nodes.has(id)) notes.push('not reached')
+  else if (listed.length > 0 || !away(id)) notes.push(`${listed.length.toLocaleString()} ${listed.length === 1 ? 'CID' : 'CIDs'}`)
   const yours = listed.filter((file) => addedHere(kept.get(file.Cid))).length
   if (yours > 0) notes.push(`${yours.toLocaleString()} of your ${files.filter(addedHere).length.toLocaleString()}`)
-  const further = trusted.has(id)
-  if (joined) notes.unshift(further ? 'trusted' : 'collaborating')
+  if (away(id)) notes.push(`last seen ${ago(nodes.get(id).SeenAt)}`)
 
   // two rings start a collaboration, three extend it to what the node took
   // from others. The cross ends a collaboration first, and forgets the node
@@ -418,7 +446,8 @@ function nodeRow (id) {
     join.onclick = () => collaborate(id)
     actions.append(join)
   }
-  if (joined || peers.has(id)) {
+  // before its name has expired the search would only find the node again
+  if (joined || peers.has(id) || gone(id)) {
     const drop = action('remove', joined ? 'End collaboration' : 'Forget')
     drop.classList.add('quiet')
     drop.onclick = () => (joined ? leave(id) : forget(id))
@@ -482,7 +511,7 @@ function results () {
   rows.push(...rest(RESULTS, found.length, 0))
   if (searching) return [...rows, noteRow('searching...', 0)]
   if (found.length === 0 && matching().length === 0) rows.push(noteRow('no file found', 0))
-  const missed = [...known()].filter((id) => !indexes.get(id)?.read).length
+  const missed = [...known()].filter((id) => !gone(id) && !indexes.get(id)?.read).length
   if (missed > 0) rows.push(noteRow(`${missed} ${missed === 1 ? 'node was' : 'nodes were'} not reached`, 0))
   return rows
 }
@@ -571,7 +600,7 @@ let searching = false
 async function readIndexes () {
   if (searching) return
   let needed = []
-  if (wanted) needed = [OWN, ...nodes.keys()]
+  if (wanted) needed = [OWN, ...reachable()]
   else if ([...nodes.keys()].some((id) => opened.has(id))) needed = [OWN]
   const due = needed.filter(outdated)
   if (due.length === 0) return
@@ -972,10 +1001,12 @@ async function look (id) {
 
 async function findNodes () {
   try {
-    const [added, joined, further, left, waiting, [own]] = await Promise.all([
-      api('eduba/peer/ls'), api('eduba/collab/ls'), api('eduba/trust/ls'), api('eduba/block/ls'),
-      api('eduba/unlisted'), api('eduba/invite/show')
+    const [added, seen, joined, further, left, waiting, [own]] = await Promise.all([
+      api('eduba/peer/ls'), nodes.size > 0 ? [] : api('eduba/peer/seen'), api('eduba/collab/ls'), api('eduba/trust/ls'),
+      api('eduba/block/ls'), api('eduba/unlisted'), api('eduba/invite/show')
     ])
+    for (const { ID, ...state } of seen) nodes.set(ID, state)
+    entries = undefined
     peers = new Set(added.map((peer) => peer.ID))
     collaborators = new Set(joined.map((peer) => peer.ID))
     trusted = new Set(further.map((peer) => peer.ID))
@@ -984,8 +1015,9 @@ async function findNodes () {
     invite = own.Code
     showInvite()
     draw()
-    for (const id of known()) look(id)
-    await stream('eduba/nodes', (peer) => { if (!nodes.has(peer.ID)) look(peer.ID) })
+    // any other that is gone is read again once the search finds it, so that the rest does not wait
+    for (const id of new Set([...collaborators, ...peers, ...reachable()])) look(id)
+    await stream('eduba/nodes', ({ ID }) => { if (!nodes.has(ID) || gone(ID)) look(ID) })
   } catch {
     // without a connection the list stays as it is
   }

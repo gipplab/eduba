@@ -34,7 +34,7 @@ func startEduba(cctx *oldcmds.Context, node *core.IpfsNode) error {
 	}
 	go indexer.Run(node.Context())
 	go eduba.NewPublisher(api, node.OnDemandPinStore, ds, settings).Run(node.Context())
-	go eduba.NewCollaborators(api, node.Pinning, node.OnDemandPinStore, ds, node.OnDemandPinChecker, settings).Run(node.Context())
+	go eduba.NewCollaborators(api, node.Routing, node.Pinning, node.OnDemandPinStore, ds, node.OnDemandPinChecker, settings).Run(node.Context())
 	return nil
 }
 

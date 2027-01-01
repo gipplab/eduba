@@ -13,9 +13,9 @@ import (
 	"github.com/ipfs/go-datastore/query"
 	"github.com/ipfs/kubo/config"
 	coreiface "github.com/ipfs/kubo/core/coreiface"
-	"github.com/ipfs/kubo/core/coreiface/options"
 	"github.com/ipfs/kubo/ondemandpin"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/routing"
 )
 
 const (
@@ -43,13 +43,14 @@ var (
 )
 
 // Collaborators replicates what the nodes this node collaborates with
-// publish, now and whenever they change it. It remembers those nodes, and
-// the ones that were added to look at, until they are forgotten.
+// publish, now and whenever they change it. It remembers those nodes, the ones
+// that were added to look at, and the ones it has seen, until they are forgotten.
 //
 // It keeps no state of its own besides the datastore, so the daemon and the
 // commands each use their own.
 type Collaborators struct {
 	api      coreiface.CoreAPI
+	router   routing.ValueStore
 	pins     pin.Pinner
 	store    *ondemandpin.Store
 	ds       datastore.Datastore
@@ -59,8 +60,8 @@ type Collaborators struct {
 
 // NewCollaborators asks for the settings whenever it needs them, so a
 // changed setting applies without a restart.
-func NewCollaborators(api coreiface.CoreAPI, pins pin.Pinner, store *ondemandpin.Store, ds datastore.Datastore, checker *ondemandpin.Checker, settings func() config.Eduba) *Collaborators {
-	return &Collaborators{api: api, pins: pins, store: store, ds: ds, checker: checker, settings: settings}
+func NewCollaborators(api coreiface.CoreAPI, router routing.ValueStore, pins pin.Pinner, store *ondemandpin.Store, ds datastore.Datastore, checker *ondemandpin.Checker, settings func() config.Eduba) *Collaborators {
+	return &Collaborators{api: api, router: router, pins: pins, store: store, ds: ds, checker: checker, settings: settings}
 }
 
 // Run follows the collaborators and welcomes the nodes that accepted the
@@ -76,6 +77,11 @@ func (c *Collaborators) Run(ctx context.Context) {
 }
 
 func (c *Collaborators) follow(ctx context.Context) {
+	if !c.remembersNodes() {
+		if err := c.clear(ctx, seenKey); err != nil {
+			log.Warnw("forgetting the nodes that were seen", "error", err)
+		}
+	}
 	ids, err := c.List(ctx)
 	if err != nil {
 		log.Warnw("listing collaborators", "error", err)
@@ -93,12 +99,11 @@ func (c *Collaborators) follow(ctx context.Context) {
 	}
 }
 
-// read fetches what id publishes right now. The name cache would hide a
-// change for as long as the record allows.
+// read is Show with a limit on how long it may take.
 func (c *Collaborators) read(ctx context.Context, id peer.ID) (State, error) {
 	ctx, cancel := context.WithTimeout(ctx, followTimeout)
 	defer cancel()
-	return Read(ctx, c.api, id, options.Name.Cache(false))
+	return c.Show(ctx, id)
 }
 
 // Remember keeps id in the list of other nodes until Forget takes it off.
@@ -132,6 +137,9 @@ func (c *Collaborators) Forget(ctx context.Context, id peer.ID) error {
 		return fmt.Errorf("%s: %w", id, ErrCollaborating)
 	}
 	if err := c.giveBack(ctx, id); err != nil {
+		return err
+	}
+	if err := c.ds.Delete(ctx, seenKey.ChildString(id.String())); err != nil {
 		return err
 	}
 	return c.ds.Delete(ctx, peersKey.ChildString(id.String()))

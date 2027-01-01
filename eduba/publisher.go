@@ -146,7 +146,7 @@ func (p *Publisher) publish(ctx context.Context, data []byte) error {
 	if err != nil {
 		return err
 	}
-	if _, err := p.api.Name().Publish(ctx, file, options.Name.AllowOffline(true)); err != nil {
+	if _, err := p.api.Name().Publish(ctx, file, options.Name.AllowOffline(true), options.Name.ValidTime(nameLifetime)); err != nil {
 		return fmt.Errorf("publishing %s: %w", file, err)
 	}
 	return replacePin(ctx, p.api, p.ds, publishedKey, file)

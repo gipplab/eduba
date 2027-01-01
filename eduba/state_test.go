@@ -4,9 +4,18 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ipfs/boxo/ipld/merkledag"
+	"github.com/ipfs/boxo/ipns"
+	"github.com/ipfs/boxo/path"
+	"github.com/ipfs/boxo/routing/offline"
+	"github.com/ipfs/go-datastore"
+	dssync "github.com/ipfs/go-datastore/sync"
+	coreiface "github.com/ipfs/kubo/core/coreiface"
 	"github.com/ipfs/kubo/ondemandpin"
+	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -95,4 +104,33 @@ func TestDecodeRejects(t *testing.T) {
 		_, err := decode(strings.NewReader(`<html>`))
 		assert.Error(t, err)
 	})
+}
+
+func TestResolve(t *testing.T) {
+	key, _, err := crypto.GenerateEd25519Key(nil)
+	require.NoError(t, err)
+	id, err := peer.IDFromPrivateKey(key)
+	require.NoError(t, err)
+	name, target := ipns.NameFromPeer(id), path.FromCid(MarkerCid)
+	router := offline.NewOfflineRouter(dssync.MutexWrap(datastore.NewMapDatastore()), ipns.Validator{})
+
+	_, _, err = resolve(t.Context(), router, name)
+	assert.ErrorIs(t, err, coreiface.ErrResolveFailed)
+
+	now := time.Now()
+	for sequence, tt := range []struct{ expires, renewed time.Time }{
+		{now.Add(41 * time.Hour), now.Add(-7 * time.Hour)},
+		{now.Add(72 * time.Hour), now}, // not in the future
+	} {
+		record, err := ipns.NewRecord(key, target, uint64(sequence), tt.expires, time.Minute)
+		require.NoError(t, err)
+		data, err := ipns.MarshalRecord(record)
+		require.NoError(t, err)
+		require.NoError(t, router.PutValue(t.Context(), string(name.RoutingKey()), data))
+
+		p, renewed, err := resolve(t.Context(), router, name)
+		require.NoError(t, err)
+		assert.Equal(t, target.String(), p.String())
+		assert.WithinDuration(t, tt.renewed, renewed, time.Minute)
+	}
 }

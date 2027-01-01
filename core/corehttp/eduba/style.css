@@ -125,6 +125,7 @@ td:last-child { padding-right: 0; }
 .name button { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .name a { color: inherit; text-decoration: none; }
 .name button:hover, .name a:hover, .named:hover, .wide button:hover { text-decoration: underline; }
+.away .name { color: var(--dim); }
 /* in the colour of this device, and filled, to be told apart without the colour too */
 .yours .name svg { fill: var(--here); stroke: var(--here); }
 .note { color: var(--dim); }

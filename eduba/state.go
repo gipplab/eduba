@@ -18,16 +18,19 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ipfs/boxo/files"
 	"github.com/ipfs/boxo/ipld/merkledag"
 	"github.com/ipfs/boxo/ipns"
+	"github.com/ipfs/boxo/namesys"
 	"github.com/ipfs/boxo/path"
 	"github.com/ipfs/go-cid"
 	coreiface "github.com/ipfs/kubo/core/coreiface"
-	"github.com/ipfs/kubo/core/coreiface/options"
 	"github.com/ipfs/kubo/ondemandpin"
+	dht "github.com/libp2p/go-libp2p-kad-dht"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/routing"
 )
 
 const (
@@ -35,6 +38,10 @@ const (
 
 	// maxStateSize bounds how much is read of what another node publishes.
 	maxStateSize = 8 << 20
+
+	// nameLifetime is how long an IPNS name is valid once its node signed it,
+	// with every change and, while it runs, every 4 hours.
+	nameLifetime = ipns.DefaultRecordLifetime
 
 	// maxAliasLength is counted in characters.
 	maxAliasLength = 64
@@ -62,6 +69,12 @@ type State struct {
 
 	// Index is the file with the single files of the node, for those who search.
 	Index cid.Cid `json:",omitzero"`
+
+	// Renewed is when the node last signed its name. Only the node itself can,
+	// so it was online then.
+	Renewed time.Time `json:"-"`
+
+	path path.Path // where it was read from
 }
 
 // File is a CID that the node has registered for on-demand pinning.
@@ -105,18 +118,66 @@ func truncate(text string, limit int) string {
 	return text
 }
 
-// Read fetches the state that the node id publishes.
-func Read(ctx context.Context, api coreiface.CoreAPI, id peer.ID, opts ...options.NameResolveOption) (State, error) {
-	p, err := api.Name().Resolve(ctx, ipns.NameFromPeer(id).AsPath().String(), opts...)
+// fetchState reads what the node id publishes.
+func fetchState(ctx context.Context, api coreiface.CoreAPI, router routing.ValueStore, id peer.ID) (State, error) {
+	p, renewed, err := resolve(ctx, router, ipns.NameFromPeer(id))
 	if err != nil {
 		return State{}, fmt.Errorf("resolving the name of %s: %w", id, err)
 	}
-	file, err := openFile(ctx, api, p)
+	state, err := readState(ctx, api, p)
 	if err != nil {
 		return State{}, fmt.Errorf("fetching the state of %s: %w", id, err)
 	}
+	state.Renewed = renewed
+	return state, nil
+}
+
+// resolve returns what name points at and when it was renewed. The name API does
+// not tell the latter, and may answer from its cache. Like that API this compares
+// only a few records, since finding all of them takes seconds.
+func resolve(ctx context.Context, router routing.ValueStore, name ipns.Name) (path.Path, time.Time, error) {
+	ctx, cancel := context.WithTimeout(ctx, namesys.DefaultResolverDhtTimeout)
+	defer cancel()
+	found, err := router.SearchValue(ctx, string(name.RoutingKey()), dht.Quorum(namesys.DefaultResolverDhtRecordCount))
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	var newest []byte
+	for record := range found {
+		newest = record
+	}
+	if newest == nil {
+		return nil, time.Time{}, coreiface.ErrResolveFailed
+	}
+
+	record, err := ipns.UnmarshalRecord(newest)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	p, err := record.Value()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	expires, err := record.Validity()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	renewed := expires.Add(-nameLifetime)
+	if now := time.Now(); renewed.After(now) {
+		renewed = now // the node has another lifetime in its config, or its clock is ahead
+	}
+	return p, renewed.UTC(), nil
+}
+
+func readState(ctx context.Context, api coreiface.CoreAPI, p path.Path) (State, error) {
+	file, err := openFile(ctx, api, p)
+	if err != nil {
+		return State{}, err
+	}
 	defer file.Close()
-	return decode(file)
+	state, err := decode(file)
+	state.path = p
+	return state, err
 }
 
 func openFile(ctx context.Context, api coreiface.CoreAPI, p path.Path) (files.File, error) {

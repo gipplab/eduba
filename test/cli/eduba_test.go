@@ -71,8 +71,8 @@ func edubaRegister(node *harness.Node, content, name string, args ...string) str
 	return cid
 }
 
-// edubaPublished is the state that reader finds under the name of id now. "eduba
-// show" may answer from the name cache.
+// edubaPublished is the state that reader finds under the name of id, as it was
+// published.
 func edubaPublished(reader *harness.Node, id string) string {
 	state := reader.RunIPFS("name", "resolve", "--nocache", "/ipns/"+id).Stdout.Trimmed()
 	return reader.RunIPFS("cat", state).Stdout.String()
@@ -344,6 +344,39 @@ func TestEdubaCollaboration(t *testing.T) {
 		assert.Empty(t, node.IPFS("eduba", "peer", "ls").Stdout.Trimmed())
 
 		assert.NotEqual(t, 0, node.RunIPFS("eduba", "peer", "add", node.PeerID().String()).ExitCode())
+	})
+
+	t.Run("a node that was seen stays known while it is offline", func(t *testing.T) {
+		t.Parallel()
+		nodes := harness.NewT(t).NewNodes(2).Init("--profile=test,eduba")
+		node, other := nodes[0], nodes[1]
+		other.UpdateConfig(func(cfg *config.Config) { cfg.Eduba.Alias = "House of Tablets" })
+		edubaRegister(other, "shown to others", "notes.txt")
+		id := other.PeerID().String()
+		seen := func() string { return node.IPFS("eduba", "peer", "seen").Stdout.Trimmed() }
+		nodes.StartDaemons().Connect()
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Contains(ct, node.RunIPFS("eduba", "show", id).Stdout.String(), "notes.txt")
+		}, time.Minute, time.Second)
+		nodes.StopDaemons()
+
+		node.StartDaemon("--offline")
+		defer node.StopDaemon()
+		assert.Contains(t, seen(), `alias="House of Tablets"  entries=1`)
+		peer, at, _ := strings.Cut(seen(), "  seen-at=")
+		assert.Equal(t, id, peer)
+		at, _, _ = strings.Cut(at, " ")
+		seenAt, err := time.Parse(time.RFC3339, at)
+		require.NoError(t, err)
+		assert.WithinDuration(t, time.Now(), seenAt, 5*time.Minute, "a change renews the name")
+		assert.Empty(t, node.IPFS("eduba", "peer", "ls").Stdout.Trimmed(), "it was not added")
+
+		node.IPFS("config", "--json", "Eduba.RememberNodes", "false")
+		assert.Empty(t, seen())
+		node.IPFS("config", "--json", "Eduba.RememberNodes", "true")
+		assert.Contains(t, seen(), id)
+		node.IPFS("eduba", "peer", "rm", id)
+		assert.Empty(t, seen())
 	})
 
 	t.Run("a node does not collaborate with itself", func(t *testing.T) {

@@ -19,6 +19,7 @@ import (
 	coreiface "github.com/ipfs/kubo/core/coreiface"
 	"github.com/ipfs/kubo/ondemandpin"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/routing"
 )
 
 const (
@@ -249,8 +250,8 @@ func fetchIndex(ctx context.Context, api coreiface.CoreAPI, c cid.Cid) ([]Indexe
 
 // ReadIndex returns the single files that the node id publishes, which are
 // none if it publishes no index.
-func ReadIndex(ctx context.Context, api coreiface.CoreAPI, id peer.ID) ([]IndexedFile, error) {
-	state, err := Read(ctx, api, id)
+func ReadIndex(ctx context.Context, api coreiface.CoreAPI, router routing.ValueStore, id peer.ID) ([]IndexedFile, error) {
+	state, err := fetchState(ctx, api, router, id)
 	if err != nil || !state.Index.Defined() {
 		return nil, err
 	}

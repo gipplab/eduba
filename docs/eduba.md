@@ -95,7 +95,7 @@ A click on a file then leads to the gateway under the address the UI was opened 
 - A threshold below which a node keeps every copy, see below: [`OnDemandPinning.UnpinThreshold`](config.md#ondemandpinningunpinthreshold). The profile sets it to 70%.
 - A rule for a node whose storage is full, see below: [`OnDemandPinning.MakeRoom`](config.md#ondemandpinningmakeroom). The profile turns it on.
 - Visible nodes, see [`Eduba.Visible`](config.md#edubavisible). A visible node publishes the list of its files under its IPNS name, with the alias from [`Eduba.Alias`](config.md#edubaalias). `ipfs eduba nodes` finds visible nodes and `ipfs eduba show <peer ID>` reads what one publishes. The profile makes a node visible.
-- A list of other nodes that stay in view until they are forgotten: `ipfs eduba peer`.
+- A list of other nodes that stay in view until they are forgotten: `ipfs eduba peer` and [`Eduba.RememberNodes`](config.md#edubaremembernodes).
 - Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`. A file that a collaborator stops listing waits before it goes: `ipfs eduba unlisted` and [`Eduba.DropDelay`](config.md#edubadropdelay).
 - Trust in selected collaborators, see below: `ipfs eduba trust`. It extends a collaboration to the files that node took from others.
 - An index of the single files behind what a node added, so that others find them by name, see [below](#search): `ipfs eduba index` and [`Eduba.Search`](config.md#edubasearch).
@@ -134,6 +134,9 @@ A grey one with a question mark is a copy the node does not know about: it has n
 "Other nodes" lists the visible nodes that were found, and the nodes that were added by their peer ID, `ipfs eduba peer add`.
 The same field takes the invite code of another node, `ipfs eduba invite accept`. That node then collaborates with this one. This node collaborates with it only once its two rings are clicked.
 An added node stays listed, also while it cannot be reached, until its cross forgets it. That also gives back an invite code that was accepted from it.
+This node remembers every other one it has seen, `ipfs eduba peer seen`. One that is offline goes to the end of the list, with what it published last and when it was seen. [`Eduba.RememberNodes`](config.md#edubaremembernodes) switches that off.
+A node was seen when it last renewed its [IPNS name](https://specs.ipfs.tech/ipns/ipns-record/), which it does every 4 hours while it runs, and with every change to what it publishes. So it can be offline for up to 5 hours before the list says so. The time is wrong for a node that changed its `Ipns.RecordLifetime`, and can be a day too early for one with an older version of Eduba.
+Without a renewal the name expires after 48 hours. From then on the node has a cross that forgets it.
 Next to its name a node shows how many CIDs it lists, and how many of the files that were added here are among them: "16 of your 16" is all of them. A folder is one CID, however many files it holds.
 A file of another node that is added from there is registered like any other, with `--from` set to that node.
 The two rings on a node start a collaboration, `ipfs eduba collab add`. Its cross then ends the collaboration first.
@@ -150,7 +153,7 @@ A file with a title goes by that, with its name next to it. Its keywords show wh
 
 A folder is one entry in the list of a node and says nothing about its files. A visible node therefore publishes an index of all single files it added itself. `ipfs eduba index` shows the index of this node, and `ipfs eduba index <peer ID>` that of another one.
 A search covers the nodes under "Other nodes" that were reached. Of a node without an index it finds only the entries of its list.
-A new file is found on other nodes after a few minutes, since they cache the name of a node for up to 5 minutes.
+A new file is found on other nodes after a few minutes, since they read what a node publishes every 5 minutes.
 
 An index holds up to 100,000 files and 8 MB before it is compressed. The files beyond that are left out.
 [`Eduba.Search`](config.md#edubasearch) switches the index off:

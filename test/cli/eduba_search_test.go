@@ -56,10 +56,6 @@ func TestEdubaSearch(t *testing.T) {
 		assert.Contains(t, own, `path="Papers/deep/er.txt"`)
 		assert.NotContains(t, own, taken)
 
-		// the second node caches the first state it reads
-		require.EventuallyWithT(t, func(ct *assert.CollectT) {
-			assert.Contains(ct, edubaPublished(first, id), `"Index"`)
-		}, time.Minute, time.Second)
 		require.EventuallyWithT(t, func(ct *assert.CollectT) {
 			assert.Equal(ct, own, index(second, id))
 		}, time.Minute, time.Second)
