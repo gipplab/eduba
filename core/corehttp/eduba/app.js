@@ -1006,7 +1006,7 @@ async function showAI () {
   $('ai-remove').hidden = !progress
   $('ai-key').placeholder = state.Active ? 'Saved. Enter another one to replace it' : ''
   $('ai-host').textContent = host === GOOGLE ? 'Google' : host
-  $('ai-terms').hidden = host !== GOOGLE
+  $('ai-get').hidden = host !== GOOGLE
 }
 
 async function setAI () {
