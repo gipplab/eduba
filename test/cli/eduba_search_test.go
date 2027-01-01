@@ -61,12 +61,12 @@ func TestEdubaSearch(t *testing.T) {
 		}, time.Minute, time.Second)
 
 		shown := second.IPFS("eduba", "show", id).Stdout.String()
-		assert.Contains(t, shown, folder)
+		assert.Contains(t, shown, folder+`  name="Papers"  files=2`)
 		assert.NotContains(t, shown, "106590.txt")
 
 		first.IPFS("pin", "ondemand", "rm", folder)
 		require.EventuallyWithT(t, func(ct *assert.CollectT) {
-			assert.Equal(ct, `{"Version":1,"Files":[{"Cid":{"/":"`+taken+`"},"Name":"taken.txt","From":"`+second.PeerID().String()+`"}]}`, edubaPublished(first, id))
+			assert.Equal(ct, `{"Version":1,"Files":[{"Cid":{"/":"`+taken+`"},"Name":"taken.txt","From":"`+second.PeerID().String()+`","Count":1}]}`, edubaPublished(first, id))
 			assert.NotContains(ct, first.RunIPFS("pin", "ls", "--names").Stdout.String(), "eduba:index")
 		}, time.Minute, time.Second)
 	})

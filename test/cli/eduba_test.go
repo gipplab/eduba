@@ -97,7 +97,7 @@ func TestEdubaVisible(t *testing.T) {
 		}, 2*time.Minute, time.Second)
 		require.EventuallyWithT(t, func(ct *assert.CollectT) {
 			state := nodes[1].RunIPFS("eduba", "show", shown).Stdout.Trimmed()
-			assert.Equal(ct, "alias=\"House of Tablets\"\n"+cid+"  name=\"notes.txt\"", state)
+			assert.Equal(ct, "alias=\"House of Tablets\"\n"+cid+"  name=\"notes.txt\"  files=1", state)
 		}, time.Minute, time.Second)
 
 		nodes[1].IPFS("pin", "ondemand", "add", "--name", "notes.txt", "--from", shown, cid)

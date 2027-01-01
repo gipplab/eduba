@@ -38,12 +38,17 @@ type Publisher struct {
 	store    *ondemandpin.Store
 	ds       datastore.Datastore
 	settings func() config.Eduba
+	counter  *counter
 }
 
 // NewPublisher returns a publisher that asks for the settings before every
 // run, so a changed setting applies without a restart.
-func NewPublisher(api coreiface.CoreAPI, store *ondemandpin.Store, ds datastore.Datastore, settings func() config.Eduba) *Publisher {
-	return &Publisher{api: api, store: store, ds: ds, settings: settings}
+func NewPublisher(api coreiface.CoreAPI, store *ondemandpin.Store, ds datastore.Datastore, settings func() config.Eduba) (*Publisher, error) {
+	counter, err := newCounter(api)
+	if err != nil {
+		return nil, err
+	}
+	return &Publisher{api: api, store: store, ds: ds, settings: settings, counter: counter}, nil
 }
 
 // Run publishes until ctx is done.
@@ -118,6 +123,9 @@ func (p *Publisher) state(ctx context.Context, settings config.Eduba, accepted [
 		return State{}, err
 	}
 	state := NewState(settings.Alias, records)
+	for n, file := range state.Files {
+		state.Files[n].Count = p.counter.files(ctx, file.Cid)
+	}
 	if state.Index, err = storedCid(ctx, p.ds, indexKey); err != nil {
 		return State{}, err
 	}

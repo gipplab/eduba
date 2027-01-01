@@ -142,6 +142,7 @@ type EdubaFileOutput struct {
 	Name   string `json:",omitempty"`
 	From   string `json:",omitempty"`
 	Origin string `json:",omitempty"`
+	Count  int    `json:",omitempty"`
 }
 
 type EdubaShowOutput struct {
@@ -163,6 +164,7 @@ func edubaShowOutput(state eduba.State) EdubaShowOutput {
 			Name:   file.Name,
 			From:   file.From.String(),
 			Origin: file.Origin.String(),
+			Count:  file.Count,
 		})
 	}
 	if state.Index.Defined() {
@@ -178,7 +180,8 @@ var edubaShowCmd = &cmds.Command{
 		ShortDescription: `
 Resolves the IPNS name of the peer and shows the alias and the on-demand pins
 it publishes there. A file that the peer took from another node names that
-node, and the node that one had it from if it passed the file on.
+node, and the node that one had it from if it passed the file on. The number
+of files is there once the peer has read the folders.
 `,
 	},
 	Arguments: []cmds.Argument{
@@ -216,6 +219,9 @@ node, and the node that one had it from if it passed the file on.
 				}
 				if file.Origin != "" {
 					fmt.Fprintf(w, "  origin=%s", file.Origin)
+				}
+				if file.Count > 0 {
+					fmt.Fprintf(w, "  files=%d", file.Count)
 				}
 				fmt.Fprintln(w)
 			}

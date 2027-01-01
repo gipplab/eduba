@@ -99,6 +99,17 @@ function ago (time) {
   return hours < 24 ? text.format(-hours, 'hour') : text.format(-Math.floor(hours / 24), 'day')
 }
 
+// What the entries of a node amount to: their files, or the entries themselves
+// if the node does not say how many files they are, as older versions do.
+function amount (listed) {
+  const count = listed.reduce((sum, { Count = 0 }) => sum + Count, 0)
+  return count > 0 || listed.length === 0 ? [count, 'file', 'files'] : [listed.length, 'entry', 'entries']
+}
+
+function plural (n, one, many) {
+  return `${n.toLocaleString()} ${n === 1 ? one : many}`
+}
+
 function size (n) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB']
   let i = 0
@@ -458,14 +469,14 @@ function nodeRow (id) {
   button.title = id
   td.append(button)
 
-  // a folder is one entry however much it holds, so the count names CIDs, not files.
-  // A garbage collection may have taken the list of a node that is away.
+  // a garbage collection may have taken the list of a node that is away
   const notes = []
   if (joined) notes.push(further ? 'trusted' : 'collaborating')
   if (!nodes.has(id)) notes.push('not reached')
-  else if (listed.length > 0 || !away(id)) notes.push(`${listed.length.toLocaleString()} ${listed.length === 1 ? 'CID' : 'CIDs'}`)
-  const yours = listed.filter((file) => addedHere(kept.get(file.Cid))).length
-  if (yours > 0) notes.push(`${yours.toLocaleString()} of your ${files.filter(addedHere).length.toLocaleString()}`)
+  else if (listed.length > 0 || !away(id)) notes.push(plural(...amount(listed)))
+  const yours = listed.filter((file) => addedHere(kept.get(file.Cid)))
+  const [part, , unit] = amount(yours)
+  if (yours.length > 0) notes.push(yours.length === files.filter(addedHere).length ? 'all of yours' : `${part.toLocaleString()} of your ${unit}`)
   if (away(id)) notes.push(`last seen ${ago(nodes.get(id).SeenAt)}`)
 
   // two rings start a collaboration, three extend it to what the node took
@@ -503,6 +514,7 @@ function offered (id, file) {
   else if (blocked.has(file.Cid)) note = 'removed by you'
   else if (yours) note = 'in one of your folders'
   else if (file.From) note = `from ${nodeName(file.From)}`
+  if (folders.get(file.Cid) && file.Count) note = [plural(file.Count, 'file', 'files'), note].filter(Boolean).join(' · ')
   return entryRow(id, file.Cid, { name: title(file), note, depth: 1, yours, take: own ? undefined : () => takeOn(id, file) })
 }
 

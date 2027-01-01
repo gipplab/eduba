@@ -83,6 +83,7 @@ type File struct {
 	Name   string  `json:",omitempty"`
 	From   peer.ID `json:",omitempty"` // empty for a file the node added itself
 	Origin peer.ID `json:",omitempty"` // the node From had the file from, if From passed it on
+	Count  int     `json:",omitempty"` // how many files it is, 0 while the publisher cannot tell
 }
 
 // passedOn reports whether a node that trusts the publisher of the file
