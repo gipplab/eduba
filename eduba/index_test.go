@@ -21,7 +21,7 @@ func TestIndexRoundTrip(t *testing.T) {
 			{Cid: c, Path: "Papers/1.pdf", Description: Description{Title: "On rain", Keywords: []string{"weather"}}},
 			{Cid: c, Path: "Papers/2.pdf"},
 		},
-		Metadata: map[cid.Cid]Description{c: {Title: "On snow", License: "CC0 1.0"}},
+		Metadata: Metadata{c: {Title: "On snow", License: "CC0 1.0"}},
 	}
 	data, err := encodeIndex(index)
 	require.NoError(t, err)
@@ -67,7 +67,7 @@ func TestDecodeIndex(t *testing.T) {
 		text, err := json.Marshal(Index{
 			Version:  indexVersion,
 			Files:    []IndexedFile{{Cid: c, Description: long}},
-			Metadata: map[cid.Cid]Description{c: long},
+			Metadata: Metadata{c: long},
 		})
 		require.NoError(t, err)
 		index, err := decode(t, string(text))
@@ -98,7 +98,7 @@ func TestIndexHasALimit(t *testing.T) {
 	for i := range files {
 		files[i] = IndexedFile{Cid: cid.MustParse(missingCid), Path: fmt.Sprintf("%0200d", i)}
 	}
-	metadata := map[cid.Cid]Description{MarkerCid: {License: "CC0 1.0"}}
+	metadata := Metadata{MarkerCid: {License: "CC0 1.0"}}
 	data, err := encodeIndex(Index{Version: indexVersion, Files: files, Metadata: metadata})
 	require.NoError(t, err)
 	assert.Less(t, len(data), maxStateSize/4)

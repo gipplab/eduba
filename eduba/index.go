@@ -50,7 +50,7 @@ var indexKey = datastore.NewKey("/eduba/index")
 type Index struct {
 	Version  int
 	Files    []IndexedFile
-	Metadata map[cid.Cid]Description `json:",omitempty"`
+	Metadata Metadata `json:",omitempty"`
 }
 
 // IndexedFile is a file with what it can be found by.
@@ -220,7 +220,7 @@ func newIndex(ctx context.Context, ds datastore.Datastore, listed []IndexedFile)
 	if err != nil {
 		return Index{}, err
 	}
-	metadata := make(map[cid.Cid]Description, len(stored))
+	metadata := make(Metadata, len(stored))
 	for c, said := range stored {
 		metadata[c] = said.completed(known[c].Description)
 		delete(known, c)

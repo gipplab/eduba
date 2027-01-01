@@ -40,7 +40,7 @@ func TestMetadata(t *testing.T) {
 	completed := ai
 	completed.Title = "On rain"
 	assert.Equal(t, completed, current(), "an AI fills in what is missing")
-	assert.Equal(t, map[cid.Cid]Description{file: completed, folder: about}, index().Metadata)
+	assert.Equal(t, Metadata{file: completed, folder: about}, index().Metadata)
 	assert.Empty(t, index().Files[0].Description)
 
 	// also if the AI described it for an older version

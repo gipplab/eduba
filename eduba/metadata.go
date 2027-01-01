@@ -3,6 +3,7 @@ package eduba
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"unicode/utf8"
@@ -13,6 +14,28 @@ import (
 
 // metadataKey has a child for every CID that the user of this node described.
 var metadataKey = datastore.NewKey("/eduba/metadata")
+
+// Metadata is what the user of a node said about files and folders.
+type Metadata map[cid.Cid]Description
+
+// UnmarshalJSON reads the CIDs, which encoding/json cannot do for map keys
+// before Go 1.27.
+func (m *Metadata) UnmarshalJSON(data []byte) error {
+	var found map[string]Description
+	if err := json.Unmarshal(data, &found); err != nil {
+		return err
+	}
+	metadata := make(Metadata, len(found))
+	for key, said := range found {
+		c, err := cid.Decode(key)
+		if err != nil {
+			return err
+		}
+		metadata[c] = said
+	}
+	*m = metadata
+	return nil
+}
 
 // written is a description by the user of this node.
 type written struct {
@@ -83,12 +106,12 @@ func RemoveMetadata(ctx context.Context, ds datastore.Datastore, c cid.Cid) erro
 }
 
 // ReadMetadata returns the current metadata of everything the user described.
-func ReadMetadata(ctx context.Context, ds datastore.Datastore) (map[cid.Cid]Description, error) {
+func ReadMetadata(ctx context.Context, ds datastore.Datastore) (Metadata, error) {
 	stored, err := children[written](ctx, ds, metadataKey)
 	if err != nil {
 		return nil, err
 	}
-	metadata := make(map[cid.Cid]Description, len(stored))
+	metadata := make(Metadata, len(stored))
 	for c, said := range stored {
 		ai, err := storedOutcome(ctx, ds, c)
 		if err != nil {

@@ -238,7 +238,7 @@ type EdubaIndexedFileOutput struct {
 
 type EdubaIndexOutput struct {
 	Files    []EdubaIndexedFileOutput
-	Metadata map[cid.Cid]eduba.Description `json:",omitempty"`
+	Metadata eduba.Metadata `json:",omitempty"`
 }
 
 var edubaIndexCmd = &cmds.Command{
@@ -327,7 +327,7 @@ func printDescription(w io.Writer, said eduba.Description) {
 	}
 }
 
-func printMetadata(w io.Writer, metadata map[cid.Cid]eduba.Description) {
+func printMetadata(w io.Writer, metadata eduba.Metadata) {
 	byString := func(a, b cid.Cid) int { return strings.Compare(a.String(), b.String()) }
 	for _, c := range slices.SortedFunc(maps.Keys(metadata), byString) {
 		fmt.Fprint(w, c)
@@ -437,7 +437,7 @@ var edubaMetadataRmCmd = &cmds.Command{
 }
 
 type EdubaMetadataOutput struct {
-	Metadata map[cid.Cid]eduba.Description
+	Metadata eduba.Metadata
 }
 
 var edubaMetadataLsCmd = &cmds.Command{
