@@ -149,7 +149,7 @@ In the files of this node, a file taken from another node shows the name of that
 Removing a file that a collaborator lists blocks it, `ipfs eduba block add`.
 
 "Other nodes" shows them as a graph first, together with this node. A click on a node opens it in the list, where everything else described here is.
-The larger the part of their files that two nodes have in common, the closer they are. An arrow leads from a node to one that it collaborates with, and a thick one to one that it trusts. A dotted one means that it took only a single file or folder from there.
+The larger the part of their files that two nodes have in common, the closer they are. An arrow leads from a node to one that it collaborates with, and a thick one to one that it trusts. A dotted one means that it only took some files from there, which the graph assumes of another node if it is a single file or folder.
 A node does not publish whom it collaborates with. The graph tells it from where the files of a node came from, so a collaboration that brought no files yet shows only if it is one of this node.
 The graph has up to 100 nodes, the list has all of them.
 
