@@ -116,7 +116,7 @@ A browser leaves out empty folders and follows symbolic links, so a folder that 
 Files added in the UI are added with a pin, which `ipfs pin ondemand add --adopt` hands over to the checker. This node keeps them until it has to make room for files that matter more.
 
 A list shows its first 10 entries, and "Show more" at its end adds as many again. Next to it, "per page" changes that to 20, 50 or 100, which the browser remembers. That holds for the files of this node, for what is in a folder and for the files of another node.
-The field above the list finds files on every node that is listed, see [below](#search). The star next to it is for the key of an [AI](#keywords-from-an-ai).
+The field above the list finds files on every node that is listed, see [below](#search). The star in it is for the key of an [AI](#keywords-from-an-ai).
 The page asks the node about copies and folders only for the entries it shows, so "Check now" counts the copies of those. It also has the node check them again, `ipfs pin ondemand check`, so that the count stays after the page is loaded anew.
 
 A click on the name of a file opens it through the gateway of this node. A click on a folder shows what it holds.
@@ -129,7 +129,7 @@ Next to the name of a file is the name of the node it came from, which for a fil
 The first icon is this device, the others are copies on other nodes. As many are drawn as `OnDemandPinning.ReplicationTargetMin` asks for, and a plus stands for more.
 The node stops counting once a file has enough copies. While the UI is open it asks the node if such a file has one more, each file at most once an hour, with `ipfs pin ondemand ls --live --num-providers`.
 An outlined icon is a copy that is still needed: fewer than `OnDemandPinning.ReplicationTargetMin` other nodes provide the file.
-A dim outline is a copy the node does not know about: it has not asked the network yet, or got no answer.
+A grey one with a question mark is a copy the node does not know about: it has not asked the network yet, or got no answer.
 
 "Other nodes" lists the visible nodes that were found, and the nodes that were added by their peer ID, `ipfs eduba peer add`.
 The same field takes the invite code of another node, `ipfs eduba invite accept`. That node then collaborates with this one. This node collaborates with it only once its two rings are clicked.
@@ -162,7 +162,7 @@ $ ipfs config --json Eduba.Search false
 ### Keywords from an AI
 
 A name like `106590.pdf` says little. With a key for the Gemini API, a node has an AI give its files a title and keywords, and publishes them in its index. Other nodes need no key to search them.
-The star next to the search field takes the key and shows how far the node is. The commands are `ipfs eduba ai set`, `ipfs eduba ai show` and `ipfs eduba ai rm`. A free key comes from [AI Studio](https://aistudio.google.com/api-keys).
+The star in the search field takes the key and shows how far the node is. The commands are `ipfs eduba ai set`, `ipfs eduba ai show` and `ipfs eduba ai rm`. A free key comes from [AI Studio](https://aistudio.google.com/api-keys).
 
 > [!IMPORTANT]
 > With a key, everything that is added to this node is sent to Google. With a free key, Google can use the files to improve its products, and people may read them. Google asks for a paid key when an app is offered to people in the European Economic Area, Switzerland or the United Kingdom. See the [terms](https://ai.google.dev/gemini-api/terms).

@@ -6,7 +6,7 @@
   --ink: #e6ebf5;
   --dim: #8b97b8;
   --lapis: #1b3a7a;
-  --gold: #d9a441; /* the brand, adding files, and a copy that is still needed: nothing else */
+  --gold: #d9a441; /* the brand, adding files, and the copies on other nodes: nothing else */
   --link: #5fd4d0; /* what can be clicked, and the focus */
   --here: #f0743e;
   --lost: #ff8a8a;
@@ -78,8 +78,10 @@ button:disabled { color: var(--dim); cursor: default; }
 :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 
 #banner { margin-bottom: 20px; color: var(--lost); }
-#search { display: flex; align-items: center; gap: 6px; margin-top: 14px; }
-#filter { flex: 1; min-width: 0; background: var(--night); }
+#search { display: grid; align-items: center; margin-top: 14px; }
+#search > * { grid-area: 1 / 1; }
+#filter { min-width: 0; padding-right: 44px; background: var(--night); }
+#ai { justify-self: end; margin-right: 4px; }
 #empty { margin-top: 14px; color: var(--dim); }
 
 body.dropping::after {
@@ -174,12 +176,12 @@ td:last-child { padding-right: 0; }
   display: inline-block;
   width: 12px;
   height: 16px;
-  background: var(--ink);
+  background: var(--gold);
   clip-path: polygon(0 0, 65% 0, 100% 28%, 100% 100%, 0 100%);
 }
 
-.copy.need { background: var(--gold); }
-.copy.unknown { background: var(--dim); opacity: 0.55; }
+.copy.need { background: var(--ink); }
+.copy.unknown { background: var(--dim); }
 .copy.here { margin-right: 8px; background: var(--here); visibility: hidden; }
 .copy.here.on { visibility: visible; }
 .copy.here.leaving { background: repeating-linear-gradient(-45deg, var(--here) 0 2px, transparent 2px 4px); }
@@ -191,9 +193,10 @@ td:last-child { padding-right: 0; }
   background: var(--night);
   clip-path: polygon(12.5% 9.4%, 59.6% 9.4%, 87.5% 31.7%, 87.5% 90.6%, 12.5% 90.6%);
 }
+.copy.unknown::after { content: "?"; color: var(--ink); font: 700 11px/17px system-ui, sans-serif; text-align: center; }
 
 /* stands for the copies that are not drawn */
-.more { font: 600 14px/16px var(--mono); }
+.more { color: var(--gold); font: 600 14px/16px var(--mono); }
 
 .below { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 22px; color: var(--dim); font-size: 13px; }
