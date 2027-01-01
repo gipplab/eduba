@@ -199,6 +199,7 @@ func TestCommands(t *testing.T) {
 		"/eduba/peer/rm",
 		"/eduba/peer/seen",
 		"/eduba/show",
+		"/eduba/take",
 		"/eduba/trust",
 		"/eduba/unlisted",
 		"/eduba/trust/add",

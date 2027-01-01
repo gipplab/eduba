@@ -154,6 +154,45 @@ func TestEdubaMetadata(t *testing.T) {
 	})
 }
 
+func TestEdubaMetadataComesAlong(t *testing.T) {
+	t.Parallel()
+	nodes := harness.NewT(t).NewNodes(3).Init("--profile=test,eduba")
+	source, taker, collaborator := nodes[0], nodes[1], nodes[2]
+	folder := edubaRegisterFolder(t, source, "dist", map[string]string{"1.txt": "a game"})
+	paper := edubaRegister(source, "a paper", "106590.txt")
+	source.IPFS("eduba", "metadata", "set", "--title", "Paddle", "--keywords", "surf", folder)
+	source.IPFS("eduba", "metadata", "set", "--title", "On rain", paper)
+	nodes.StartDaemons().Connect()
+	defer nodes.StopDaemons()
+	id := source.PeerID().String()
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		read := taker.RunIPFS("eduba", "index", id).Stdout.String()
+		assert.Contains(ct, read, "Paddle")
+		assert.Contains(ct, read, "On rain")
+		assert.Contains(ct, read, "dist/1.txt")
+	}, time.Minute, time.Second)
+
+	taker.IPFS("eduba", "take", id, folder, paper)
+	assert.NotEqual(t, 0, taker.RunIPFS("eduba", "take", id, folder).ExitCode(), "it is there already")
+	collaborator.IPFS("eduba", "collab", "add", id)
+	source.StopDaemon()
+
+	aboutFolder := folder + `  mirrored  title="Paddle"  keywords="surf"`
+	aboutPaper := paper + `  mirrored  title="On rain"`
+	for _, node := range []*harness.Node{taker, collaborator} {
+		listed := node.IPFS("pin", "ondemand", "ls", "--enc=json").Stdout.String()
+		assert.Contains(t, listed, `"Name":"Paddle"`)
+		assert.Contains(t, listed, `"Name":"On rain.txt"`)
+		assert.ElementsMatch(t, []string{aboutFolder, aboutPaper}, node.IPFS("eduba", "metadata", "ls").Stdout.Lines())
+		assert.Contains(t, node.IPFS("--offline", "eduba", "index", id).Stdout.String(), "dist/1.txt", "the index of the source stays")
+	}
+
+	// others find it by its title, also without the node that gave it
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		assert.Contains(ct, collaborator.RunIPFS("eduba", "index", taker.PeerID().String()).Stdout.String(), "Paddle")
+	}, time.Minute, time.Second)
+}
+
 // fakeGemini stands in for the Gemini API and keeps what it was sent.
 type fakeGemini struct {
 	*httptest.Server

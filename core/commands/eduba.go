@@ -26,6 +26,7 @@ import (
 const (
 	edubaNumOptionName      = "num"
 	edubaPruneOptionName    = "prune"
+	edubaNameOptionName     = "name"
 	edubaTitleOptionName    = "title"
 	edubaKeywordsOptionName = "keywords"
 	edubaSourceOptionName   = "source"
@@ -56,6 +57,7 @@ invite code a node collaborates with everyone who accepts it.
 		"show":     edubaShowCmd,
 		"index":    edubaIndexCmd,
 		"metadata": edubaMetadataCmd,
+		"take":     edubaTakeCmd,
 		"ai":       edubaAICmd,
 		"peer":     edubaPeerCmd,
 		"collab":   edubaCollabCmd,
@@ -255,7 +257,8 @@ What the user of the peer said about files and folders comes last, see
 'ipfs eduba metadata --help'.
 
 Without a peer ID this lists the files of this node. Nothing is listed for a
-peer that has Eduba.Search switched off.
+peer that has Eduba.Search switched off. Of a peer that is out of reach this
+lists what this node mirrored, if it has files from there.
 `,
 	},
 	Arguments: []cmds.Argument{
@@ -280,7 +283,7 @@ peer that has Eduba.Search switched off.
 			if id, err = edubaPeerArg(req); err != nil {
 				return err
 			}
-			index, err = eduba.ReadIndex(req.Context, api, edubaRouter(req, n), id)
+			index, err = eduba.ReadIndex(req.Context, api, edubaRouter(req, n), n.Repo.Datastore(), id)
 		}
 		if err != nil {
 			return err
@@ -306,7 +309,7 @@ peer that has Eduba.Search switched off.
 				printDescription(w, file.Description)
 				fmt.Fprintln(w)
 			}
-			printMetadata(w, out.Metadata)
+			printMetadata(w, "", out.Metadata)
 			return nil
 		}),
 	},
@@ -327,10 +330,11 @@ func printDescription(w io.Writer, said eduba.Description) {
 	}
 }
 
-func printMetadata(w io.Writer, metadata eduba.Metadata) {
+// printMetadata writes note after every CID.
+func printMetadata(w io.Writer, note string, metadata eduba.Metadata) {
 	byString := func(a, b cid.Cid) int { return strings.Compare(a.String(), b.String()) }
 	for _, c := range slices.SortedFunc(maps.Keys(metadata), byString) {
-		fmt.Fprint(w, c)
+		fmt.Fprint(w, c, note)
 		printDescription(w, metadata[c])
 		fmt.Fprintln(w)
 	}
@@ -342,7 +346,8 @@ var edubaMetadataCmd = &cmds.Command{
 		Tagline: "Give files and folders a title, keywords, source and license.",
 		ShortDescription: `
 Any file or folder can have them, also one that only other nodes have. They
-take the place of what an AI said about a file of this node.
+take the place of what an AI said about a file of this node, and of what came
+with a file from another node.
 
 A visible node publishes them in its index, so that others find the file by
 them. Eduba.Search = false in the config keeps them on this node.
@@ -365,7 +370,8 @@ Changes only what is given, and an empty value clears it:
   $ ipfs eduba metadata set --title "Harvest" --keywords "wheat,climate" <cid>
 
 What is still missing when an AI describes the file comes from the AI.
-'ipfs eduba metadata rm' goes back to everything the AI said.
+'ipfs eduba metadata rm' goes back to everything that the AI said, or the node
+that the file came from.
 `,
 	},
 	Arguments: []cmds.Argument{
@@ -386,7 +392,7 @@ What is still missing when an AI describes the file comes from the AI.
 		if err != nil {
 			return err
 		}
-		said, err := eduba.CurrentMetadata(req.Context, n.Repo.Datastore(), target)
+		said, err := eduba.CurrentMetadata(req.Context, n.OnDemandPinStore, n.Repo.Datastore(), target)
 		if err != nil {
 			return err
 		}
@@ -406,7 +412,7 @@ What is still missing when an AI describes the file comes from the AI.
 		if !given {
 			return errors.New("give a title, keywords, a source or a license")
 		}
-		return eduba.SetMetadata(req.Context, n.Repo.Datastore(), target, said)
+		return eduba.SetMetadata(req.Context, n.OnDemandPinStore, n.Repo.Datastore(), target, said)
 	},
 }
 
@@ -438,12 +444,17 @@ var edubaMetadataRmCmd = &cmds.Command{
 
 type EdubaMetadataOutput struct {
 	Metadata eduba.Metadata
+	Mirrored eduba.Metadata `json:",omitempty"`
 }
 
 var edubaMetadataLsCmd = &cmds.Command{
 	Status: cmds.Experimental,
 	Helptext: cmds.HelpText{
-		Tagline: "List the metadata that was set on this node.",
+		Tagline: "List the metadata of this node.",
+		ShortDescription: `
+Lists what was set on this node, and marks as mirrored what came with files
+and folders from other nodes.
+`,
 	},
 	Type: EdubaMetadataOutput{},
 	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
@@ -451,17 +462,64 @@ var edubaMetadataLsCmd = &cmds.Command{
 		if err != nil {
 			return err
 		}
-		metadata, err := eduba.ReadMetadata(req.Context, n.Repo.Datastore())
+		own, mirrored, err := eduba.ReadMetadata(req.Context, n.OnDemandPinStore, n.Repo.Datastore())
 		if err != nil {
 			return err
 		}
-		return res.Emit(&EdubaMetadataOutput{Metadata: metadata})
+		return res.Emit(&EdubaMetadataOutput{Metadata: own, Mirrored: mirrored})
 	},
 	Encoders: cmds.EncoderMap{
 		cmds.Text: cmds.MakeTypedEncoder(func(req *cmds.Request, w io.Writer, out *EdubaMetadataOutput) error {
-			printMetadata(w, out.Metadata)
+			printMetadata(w, "", out.Metadata)
+			printMetadata(w, "  mirrored", out.Mirrored)
 			return nil
 		}),
+	},
+}
+
+var edubaTakeCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Add files and folders of another node to this one.",
+		ShortDescription: `
+Registers them for on-demand pinning, as 'ipfs pin ondemand add --from' does.
+Each goes by the title that it has on the other node, or else by its name.
+
+What is said about it there comes along, also about the files in a folder that
+the other node added itself. It stays here if that node goes away, unless
+Eduba.Search is switched off.
+`,
+	},
+	Arguments: []cmds.Argument{
+		cmds.StringArg("peer", true, false, "Peer ID of the node that has them."),
+		cmds.StringArg("cid", true, true, "CID(s) of the files or folders."),
+	},
+	Options: []cmds.Option{
+		cmds.StringOption(edubaNameOptionName, "What to call them if the node is out of reach."),
+	},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		name, _ := req.Options[edubaNameOptionName].(string)
+		if err := cmdutils.ValidatePinName(name); err != nil {
+			return err
+		}
+		collaborators, err := edubaReplicating(req, env)
+		if err != nil {
+			return err
+		}
+		id, err := edubaPeerArg(req)
+		if err != nil {
+			return err
+		}
+		for _, arg := range req.Arguments[1:] {
+			target, err := cmdutils.CidFromArg(arg)
+			if err != nil {
+				return err
+			}
+			if err := collaborators.Take(req.Context, id, target, name); err != nil {
+				return err
+			}
+		}
+		return nil
 	},
 }
 

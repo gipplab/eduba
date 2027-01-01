@@ -141,7 +141,7 @@ This node remembers every other one it has seen, `ipfs eduba peer seen`. One tha
 A node was seen when it last renewed its [IPNS name](https://specs.ipfs.tech/ipns/ipns-record/), which it does every 4 hours while it runs, and with every change to what it publishes. So it can be offline for up to 5 hours before the list says so. The time is wrong for a node that changed its `Ipns.RecordLifetime`, and can be a day too early for one with an older version of Eduba.
 Without a renewal the name expires after 48 hours. From then on the node has a cross that forgets it.
 Next to its name a node shows how many files it has, and how many of those were added here: "all of yours", or for example "320 of your files". The files in its folders count as well, but not those of a folder that it does not have in full. A node with an older version of Eduba does not say how many those are, so for that one the entries of its list are counted.
-A file of another node that is added from there is registered like any other, with `--from` set to that node.
+A file of another node that is added from there, `ipfs eduba take`, is registered like any other, with `--from` set to that node. It goes by its title there, if it has one, and brings its [metadata](#metadata) along.
 The two rings on a node start a collaboration, `ipfs eduba collab add`. Its cross then ends the collaboration first.
 On a collaborator three rings take their place. They trust that node further, `ipfs eduba trust add`, and light up: this node then also replicates what that node took from others. Such a file names both nodes, as in "third via host", and a click copies the peer ID of the first.
 The two pages on one of its files add that file alone. What was added here has a filled orange icon: an entry that says "added by you", everything in it when it is a folder, and a file that is listed by itself but is "in one of your folders". One that this node took from another node says "in your files".
@@ -182,8 +182,9 @@ The pencil of an entry, or `ipfs eduba metadata set`, describes a file or folder
 A visible node publishes its metadata in its index, where everyone can read it. Other nodes find the entry by it, and the dialog of the pencil shows what each node said.
 A search shows the title and license that a node gave a file only if that node has the file, so nobody renames the files of others.
 
-It takes the place of what an [AI](#keywords-from-an-ai) said about a file. What is still missing when the AI describes the file comes from the AI, and what is cleared after that stays cleared. "Remove yours" goes back to everything the AI said.
-Removing a file in the UI removes its metadata too, but not that of the files inside a folder. `ipfs eduba metadata ls` lists all of it, and `ipfs eduba metadata rm` removes it.
+It takes the place of what an [AI](#keywords-from-an-ai) said about a file, or the node that the file was taken from. What is still missing comes from them, and what is cleared after that stays cleared. "Remove yours" goes back to everything they said.
+What was taken from another node, by hand or by a collaboration, brings along what that node says about it, also about the files in a folder that it added itself. For that, this node mirrors the index of the other one: that of a collaborator within 5 minutes of a change, and any other every hour. So titles and keywords stay, and the files can still be searched here, when the other node is gone. This node passes on what came with its entries. A node has a say only about what was taken from it.
+Removing a file in the UI removes its metadata too, but not that of the files inside a folder. `ipfs eduba metadata ls` lists all of it, and `ipfs eduba metadata rm` removes what was written on this node.
 With [`Eduba.Search`](config.md#edubasearch) set to `false` it stays on this node.
 
 ### Keywords from an AI

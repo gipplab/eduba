@@ -9,6 +9,7 @@ import (
 	"github.com/ipfs/go-datastore"
 	dssync "github.com/ipfs/go-datastore/sync"
 	"github.com/ipfs/kubo/config"
+	"github.com/ipfs/kubo/ondemandpin"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/test"
 	"github.com/stretchr/testify/assert"
@@ -69,7 +70,8 @@ func TestSeen(t *testing.T) {
 func TestSeenIsOff(t *testing.T) {
 	ctx := t.Context()
 	var settings config.Eduba
-	c := NewCollaborators(newAPI(t), nil, nil, nil, dssync.MutexWrap(datastore.NewMapDatastore()), nil, func() config.Eduba { return settings })
+	ds := dssync.MutexWrap(datastore.NewMapDatastore())
+	c := NewCollaborators(newAPI(t), nil, nil, ondemandpin.NewStore(ds), ds, nil, func() config.Eduba { return settings })
 	node := State{Name: "Library", path: path.FromCid(MarkerCid)}
 	stored := func() []string {
 		names, err := c.names(ctx, seenKey)

@@ -1391,7 +1391,9 @@ Type: `flag`
 
 Whether a node with [`Eduba.Visible`](#edubavisible) publishes an index of the single files it added, also those inside folders, so that other nodes find them by name. The [metadata](eduba.md#metadata) that was set on the node is part of it. See [Search](eduba.md#search).
 
-Set it to `false` to withdraw the index and to have no files described by an [AI](#edubaai):
+It also has the node [mirror](eduba.md#metadata) the index of every node it has files from, which takes up to 8 MB each in its datastore. An index goes with the last file from there.
+
+Set it to `false` to withdraw the index, to mirror none, and to have no files described by an [AI](#edubaai):
 
 ```console
 $ ipfs config --json Eduba.Search false

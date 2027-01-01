@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/ipfs/boxo/path"
 	"github.com/ipfs/go-cid"
 	"github.com/ipfs/go-datastore"
+	"github.com/ipfs/go-datastore/query"
 	"github.com/ipfs/kubo/config"
 	coreiface "github.com/ipfs/kubo/core/coreiface"
 	"github.com/ipfs/kubo/ondemandpin"
@@ -45,8 +47,9 @@ const (
 var indexKey = datastore.NewKey("/eduba/index")
 
 // Index is what a node publishes for the search: every single file that it
-// added itself, also the ones inside folders, and what its user said about
-// files and folders on any node.
+// added itself, also the ones inside folders. Metadata has what its user said
+// about files and folders on any node, and what came with the entries that the
+// node took from others.
 type Index struct {
 	Version  int
 	Files    []IndexedFile
@@ -103,11 +106,17 @@ type Indexer struct {
 	own      *inventory
 	ai       *describer // nil on a node that is offline
 
-	// what the published index has
-	files       []ownFile
-	metadata    map[cid.Cid]written
+	published   contents
 	described   int
 	publishedAt time.Time
+}
+
+// contents is what an index is made of.
+type contents struct {
+	files    []ownFile
+	metadata map[cid.Cid]written
+	entries  []File
+	mirrored []string // of which nodes, and the CIDs of their indexes
 }
 
 // NewIndexer asks for the settings whenever it needs them, so a changed
@@ -146,15 +155,11 @@ func (i *Indexer) sync(ctx context.Context) error {
 	if !settings.Search.WithDefault(true) || !settings.Visible.WithDefault(false) {
 		return i.withdraw(ctx)
 	}
-	own, err := i.own.list(ctx)
+	now, err := i.contents(ctx)
 	if err != nil {
 		return err
 	}
-	metadata, err := children[written](ctx, i.ds, metadataKey)
-	if err != nil {
-		return err
-	}
-	if len(own) == 0 && len(metadata) == 0 {
+	if len(now.files) == 0 && len(now.metadata) == 0 && len(now.mirrored) == 0 {
 		return i.withdraw(ctx)
 	}
 	var ai AIStatus
@@ -162,18 +167,41 @@ func (i *Indexer) sync(ctx context.Context) error {
 		return err
 	}
 	refresh := ai.Described != i.described && (ai.done() || time.Since(i.publishedAt) >= refreshInterval)
-	if slices.Equal(own, i.files) && reflect.DeepEqual(metadata, i.metadata) && !refresh {
+	if reflect.DeepEqual(now, i.published) && !refresh {
 		return nil
 	}
-	if err := i.publish(ctx, own); err != nil {
+	if err := i.publish(ctx, now.files); err != nil {
 		return err
 	}
-	i.files, i.metadata, i.described, i.publishedAt = own, metadata, ai.Described, time.Now()
+	i.published, i.described, i.publishedAt = now, ai.Described, time.Now()
 	return nil
 }
 
+func (i *Indexer) contents(ctx context.Context) (now contents, err error) {
+	if now.files, err = i.own.list(ctx); err != nil {
+		return now, err
+	}
+	if now.metadata, err = children[written](ctx, i.ds, metadataKey); err != nil {
+		return now, err
+	}
+	records, err := i.own.store.List(ctx)
+	if err != nil {
+		return now, err
+	}
+	now.entries = NewState("", records).Files
+	results, err := i.ds.Query(ctx, query.Query{Prefix: mirroredKey.String(), Orders: []query.Order{query.OrderByKey{}}})
+	if err != nil {
+		return now, err
+	}
+	mirrored, err := results.Rest()
+	for _, entry := range mirrored {
+		now.mirrored = append(now.mirrored, entry.Key+string(entry.Value))
+	}
+	return now, err
+}
+
 func (i *Indexer) publish(ctx context.Context, own []ownFile) error {
-	index, err := newIndex(ctx, i.ds, indexed(own))
+	index, err := newIndex(ctx, i.own.store, i.ds, indexed(own))
 	if err != nil {
 		return err
 	}
@@ -190,7 +218,7 @@ func (i *Indexer) publish(ctx context.Context, own []ownFile) error {
 
 // withdraw takes the index back. The next state that is published has none.
 func (i *Indexer) withdraw(ctx context.Context) error {
-	i.files, i.metadata = nil, nil
+	i.published = contents{}
 	published, err := storedCid(ctx, i.ds, indexKey)
 	if err != nil || !published.Defined() {
 		return err
@@ -211,19 +239,21 @@ func indexed(own []ownFile) []IndexedFile {
 
 // newIndex adds the descriptions there are by now. What an AI said about a file
 // that the user described is part of its metadata.
-func newIndex(ctx context.Context, ds datastore.Datastore, listed []IndexedFile) (Index, error) {
+func newIndex(ctx context.Context, store *ondemandpin.Store, ds datastore.Datastore, listed []IndexedFile) (Index, error) {
 	known, err := outcomes(ctx, ds)
 	if err != nil {
 		return Index{}, err
 	}
-	stored, err := children[written](ctx, ds, metadataKey)
+	metadata, mirrored, err := ReadMetadata(ctx, store, ds)
 	if err != nil {
 		return Index{}, err
 	}
-	metadata := make(Metadata, len(stored))
-	for c, said := range stored {
-		metadata[c] = said.completed(known[c].Description)
+	for c := range metadata {
 		delete(known, c)
+	}
+	// what others said must not crowd out the files of this node
+	if data, err := json.Marshal(mirrored); err == nil && len(data) < maxStateSize/4 {
+		maps.Copy(metadata, mirrored)
 	}
 	for n, file := range listed {
 		listed[n].Description = known[file.Cid].Description
@@ -295,8 +325,24 @@ func fetchIndex(ctx context.Context, api coreiface.CoreAPI, c cid.Cid) (Index, e
 }
 
 // ReadIndex returns the index that the node id publishes, which is empty if it
-// publishes none.
-func ReadIndex(ctx context.Context, api coreiface.CoreAPI, router routing.ValueStore, id peer.ID) (Index, error) {
+// publishes none. Of a node that is out of reach it is the one this node mirrors.
+func ReadIndex(ctx context.Context, api coreiface.CoreAPI, router routing.ValueStore, ds datastore.Datastore, id peer.ID) (Index, error) {
+	mirrored, err := ds.Has(ctx, mirrorDataKey.ChildString(id.String()))
+	if err != nil {
+		return Index{}, err
+	}
+	if !mirrored {
+		return publishedIndex(ctx, api, router, id)
+	}
+	limited, cancel := context.WithTimeout(ctx, indexTimeout)
+	defer cancel()
+	if index, err := publishedIndex(limited, api, router, id); err == nil {
+		return index, nil
+	}
+	return readMirror(ctx, ds, id)
+}
+
+func publishedIndex(ctx context.Context, api coreiface.CoreAPI, router routing.ValueStore, id peer.ID) (Index, error) {
 	state, err := fetchState(ctx, api, router, id)
 	if err != nil || !state.Index.Defined() {
 		return Index{}, err
@@ -317,7 +363,7 @@ func OwnIndex(ctx context.Context, api coreiface.CoreAPI, store *ondemandpin.Sto
 		if err != nil {
 			return Index{}, err
 		}
-		return newIndex(ctx, ds, index.Files)
+		return newIndex(ctx, store, ds, index.Files)
 	}
 	own, err := newInventory(api, store)
 	if err != nil {
@@ -327,5 +373,5 @@ func OwnIndex(ctx context.Context, api coreiface.CoreAPI, store *ondemandpin.Sto
 	if err != nil {
 		return Index{}, err
 	}
-	return newIndex(ctx, ds, indexed(found))
+	return newIndex(ctx, store, ds, indexed(found))
 }

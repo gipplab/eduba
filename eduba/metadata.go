@@ -10,12 +10,13 @@ import (
 
 	"github.com/ipfs/go-cid"
 	"github.com/ipfs/go-datastore"
+	"github.com/ipfs/kubo/ondemandpin"
 )
 
 // metadataKey has a child for every CID that the user of this node described.
 var metadataKey = datastore.NewKey("/eduba/metadata")
 
-// Metadata is what the user of a node said about files and folders.
+// Metadata is what is said about files and folders.
 type Metadata map[cid.Cid]Description
 
 // UnmarshalJSON reads the CIDs, which encoding/json cannot do for map keys
@@ -40,33 +41,38 @@ func (m *Metadata) UnmarshalJSON(data []byte) error {
 // written is a description by the user of this node.
 type written struct {
 	Description
-	// Final says that an AI had described the file before. What is missing was
-	// then cleared by the user, and is not for the AI to fill in.
+	// Final says that an AI or another node had described the file before. What is
+	// missing was then cleared by the user, and is not to be filled in.
 	Final bool `json:",omitempty"`
 }
 
-func (w written) completed(ai Description) Description {
+func (w written) completed(other Description) Description {
 	said := w.Description
 	if w.Final {
 		return said
 	}
-	said.Title = cmp.Or(said.Title, ai.Title)
-	said.Source = cmp.Or(said.Source, ai.Source)
-	said.License = cmp.Or(said.License, ai.License)
+	said.Title = cmp.Or(said.Title, other.Title)
+	said.Source = cmp.Or(said.Source, other.Source)
+	said.License = cmp.Or(said.License, other.License)
 	if len(said.Keywords) == 0 {
-		said.Keywords = ai.Keywords
+		said.Keywords = other.Keywords
 	}
 	return said
 }
 
-func storedOutcome(ctx context.Context, ds datastore.Datastore, c cid.Cid) (ai outcome, err error) {
-	err = getJSON(ctx, ds, describedKey.ChildString(c.String()), &ai)
-	return ai, err
+// saidByOthers returns what is known about c without the user of this node.
+func saidByOthers(ctx context.Context, store *ondemandpin.Store, ds datastore.Datastore, c cid.Cid) (Description, error) {
+	others, err := readOthers(ctx, store, ds)
+	if err != nil {
+		return Description{}, err
+	}
+	return others.about(ctx, c)
 }
 
-// CurrentMetadata returns what the user and an AI said about c.
-func CurrentMetadata(ctx context.Context, ds datastore.Datastore, c cid.Cid) (Description, error) {
-	ai, err := storedOutcome(ctx, ds, c)
+// CurrentMetadata returns what the user, an AI and the node that c was taken from
+// said about c.
+func CurrentMetadata(ctx context.Context, store *ondemandpin.Store, ds datastore.Datastore, c cid.Cid) (Description, error) {
+	other, err := saidByOthers(ctx, store, ds, c)
 	if err != nil {
 		return Description{}, err
 	}
@@ -74,12 +80,12 @@ func CurrentMetadata(ctx context.Context, ds datastore.Datastore, c cid.Cid) (De
 	if err := getJSON(ctx, ds, metadataKey.ChildString(c.String()), &said); err != nil {
 		return Description{}, err
 	}
-	return said.completed(ai.Description), nil
+	return said.completed(other), nil
 }
 
 // SetMetadata describes a file or folder, which does not have to be on this
-// node. It takes the place of what an AI said before.
-func SetMetadata(ctx context.Context, ds datastore.Datastore, c cid.Cid, said Description) error {
+// node. It takes the place of what an AI or another node said before.
+func SetMetadata(ctx context.Context, store *ondemandpin.Store, ds datastore.Datastore, c cid.Cid, said Description) error {
 	tooLong := func(word string) bool { return utf8.RuneCountInString(word) > maxKeywordLength }
 	switch {
 	case utf8.RuneCountInString(said.Title) > maxTitleLength:
@@ -93,11 +99,11 @@ func SetMetadata(ctx context.Context, ds datastore.Datastore, c cid.Cid, said De
 	case utf8.RuneCountInString(said.License) > maxLicenseLength:
 		return fmt.Errorf("the license is longer than %d characters", maxLicenseLength)
 	}
-	ai, err := storedOutcome(ctx, ds, c)
+	other, err := saidByOthers(ctx, store, ds, c)
 	if err != nil {
 		return err
 	}
-	return putJSON(ctx, ds, metadataKey.ChildString(c.String()), written{Description: said.tidy(), Final: !ai.empty()})
+	return putJSON(ctx, ds, metadataKey.ChildString(c.String()), written{Description: said.tidy(), Final: !other.empty()})
 }
 
 // RemoveMetadata takes back what SetMetadata stored about c.
@@ -105,19 +111,36 @@ func RemoveMetadata(ctx context.Context, ds datastore.Datastore, c cid.Cid) erro
 	return ds.Delete(ctx, metadataKey.ChildString(c.String()))
 }
 
-// ReadMetadata returns the current metadata of everything the user described.
-func ReadMetadata(ctx context.Context, ds datastore.Datastore) (Metadata, error) {
+// ReadMetadata returns the current metadata of everything the user described, and
+// what came with the entries that this node took from others.
+func ReadMetadata(ctx context.Context, store *ondemandpin.Store, ds datastore.Datastore) (own, mirrored Metadata, err error) {
 	stored, err := children[written](ctx, ds, metadataKey)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	metadata := make(Metadata, len(stored))
+	others, err := readOthers(ctx, store, ds)
+	if err != nil {
+		return nil, nil, err
+	}
+	own, mirrored = make(Metadata, len(stored)), make(Metadata)
 	for c, said := range stored {
-		ai, err := storedOutcome(ctx, ds, c)
+		other, err := others.about(ctx, c)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		metadata[c] = said.completed(ai.Description)
+		own[c] = said.completed(other)
 	}
-	return metadata, nil
+	for c, entry := range others.entries {
+		if _, described := own[c]; described || entry.From == "" {
+			continue
+		}
+		said, err := others.about(ctx, c)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !said.empty() {
+			mirrored[c] = said
+		}
+	}
+	return own, mirrored, nil
 }

@@ -5,6 +5,7 @@ What is new for those who run an Eduba node, the newest build first. The builds 
 ## Next build
 
 - The other nodes show as a graph: who collaborates with whom, and who has the same files. A click on a node leads to the list, which "view: list" shows as well. See [the UI](../eduba.md#how-the-ui-maps-to-the-node).
+- A file or folder that is taken from another node goes by its title there and brings its metadata along, also if a collaboration takes it. Your node mirrors the index of the other one for that, so titles, keywords and the search stay when that node is gone. `Eduba.Search` switches this off as well. `ipfs eduba take` does the same as "Add to your files".
 - "All of yours" next to another node now means that it has all of your files in full. Before, it was enough that the node lists them.
 
 ## [Build 11](https://github.com/gipplab/eduba/releases/tag/eduba-11), 2027-01-01

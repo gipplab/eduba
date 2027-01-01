@@ -40,6 +40,7 @@ let gateway = '' // where this browser reaches the gateway of the node, empty if
 let shareGateway = '' // host of the public gateway for copied links
 let step = SIZES.find((size) => size === Number(window.localStorage.getItem(SIZE_KEY))) ?? SIZES[0] // entries a list shows at a time
 let metadata = new Map() // Cid -> the metadata it was given on this node
+let mirrored = new Map() // Cid -> the metadata that came with a file from another node
 let editing = '' // the Cid that the dialog for metadata is open for
 let files = []
 let kept = new Map() // Cid -> the own file with that Cid
@@ -55,9 +56,9 @@ function title (file) {
   return file.Name || `File ${tail(file.Cid)}`
 }
 
-// What an entry goes by: the title it was given on this node, or its name.
+// What an entry goes by: the title it was given on this node or came with, or its name.
 function displayName (cid, name) {
-  return metadata.get(cid)?.Title || name
+  return (metadata.get(cid) ?? mirrored.get(cid))?.Title || name
 }
 
 // The other copies the node counted at its last check, if that check got an answer.
@@ -303,7 +304,7 @@ function fits (cid, text) {
 function matching () {
   if (!wanted) return files
   return files.filter((file) => {
-    const text = [title(file), words(metadata.get(file.Cid)), catalog().get(file.Cid)?.text]
+    const text = [title(file), words(metadata.get(file.Cid) ?? mirrored.get(file.Cid)), catalog().get(file.Cid)?.text]
     return fits(file.Cid, text.join(' ').toLowerCase())
   })
 }
@@ -460,6 +461,11 @@ function away (id, after = AWAY_AFTER) {
 // The name of a node that is gone has expired, so there is nothing left to read.
 function gone (id) {
   return away(id, NAME_TTL)
+}
+
+// Whether files of this node came from id, also through another node.
+function isSource (id) {
+  return files.some((file) => file.From === id || file.Origin === id)
 }
 
 function reachable () {
@@ -697,7 +703,8 @@ async function readIndex (id) {
   const last = indexes.get(id)
   const index = { cid: nodes.get(id)?.Index, files: last?.files ?? [], metadata: last?.metadata ?? new Map(), read: false }
   try {
-    const [answer] = await api('eduba/index', id === OWN ? {} : { arg: id, timeout: '20s' })
+    // of a node that is gone there is only what this one mirrored
+    const [answer] = await api('eduba/index', id === OWN ? {} : { arg: id, timeout: '20s', offline: gone(id) })
     index.files = answer.Files.map(fromIndex)
     index.metadata = new Map(Object.entries(answer.Metadata ?? {}))
     index.read = true
@@ -726,7 +733,7 @@ let searching = false
 async function readIndexes () {
   if (searching) return
   let needed = []
-  if (wanted || editing) needed = [OWN, ...reachable()]
+  if (wanted || editing) needed = [OWN, ...[...nodes.keys()].filter((id) => !gone(id) || isSource(id))]
   else if ([...nodes.keys()].some((id) => opened.has(id))) needed = [OWN]
   const due = needed.filter(outdated)
   if (due.length === 0) return
@@ -832,13 +839,15 @@ async function readEntry (entry) {
   }
 }
 
-async function addLink (link) {
-  const j = job(link.name || 'Shared')
+function addLink ({ path, name }) {
+  return withJob(name || 'Shared', () => api('pin/ondemand/add', name ? { arg: path, name } : { arg: path }))
+}
+
+// Shows a job by its name while request adds something to the files.
+async function withJob (name, request) {
+  const j = job(name)
   try {
-    const params = { arg: link.path }
-    if (link.name) params.name = link.name
-    if (link.from) params.from = link.from
-    await api('pin/ondemand/add', params)
+    await request()
     j.done()
   } catch (error) {
     j.fail(error)
@@ -879,6 +888,7 @@ async function removeFile (file, view) {
 async function readMetadata () {
   const [answer] = await api('eduba/metadata/ls')
   metadata = new Map(Object.entries(answer.Metadata))
+  mirrored = new Map(Object.entries(answer.Mirrored ?? {}))
   draw()
 }
 
@@ -894,8 +904,14 @@ function saidBy (id, cid) {
   return index?.metadata.get(cid) ?? index?.files.find((file) => file.Cid === cid) ?? {}
 }
 
+// What the other nodes say, in one line for those that say the same, as a node
+// does that has the file from another one.
 function remarks (cid) {
-  return [...nodes.keys()].map((id) => remark(nodeName(id), saidBy(id, cid))).filter(Boolean)
+  const same = Map.groupBy(nodes.keys(), (id) => {
+    const { Title, Keywords, Source, License } = saidBy(id, cid)
+    return JSON.stringify({ Title, Keywords, Source, License })
+  })
+  return [...same].map(([said, ids]) => remark(ids.map(nodeName).join(', '), JSON.parse(said))).filter(Boolean)
 }
 
 // Shows what is said about a file or folder, and changes what this node says.
@@ -904,7 +920,7 @@ async function editMetadata (path, cid, name, dismiss = 'Cancel') {
   if (!metadata.has(cid) && outdated(OWN)) await readIndex(OWN)
   await dialogsClosed()
   const own = metadata.get(cid)
-  fillMetadata(own ?? saidBy(OWN, cid))
+  fillMetadata(own ?? mirrored.get(cid) ?? saidBy(OWN, cid))
   $('metadata-name').textContent = name
   $('metadata-cid').replaceChildren(el('span', '', cid), ...copiers(path, cid))
   $('metadata-dismiss').textContent = dismiss
@@ -939,7 +955,8 @@ async function takeOn (id, file) {
       blocked.delete(file.Cid)
     })
   }
-  await addLink({ path: `/ipfs/${file.Cid}`, name: title(file), from: id })
+  await withJob(title(file), () => api('eduba/take', [['arg', id], ['arg', file.Cid], ['name', file.Name || '']]))
+  await readMetadata()
 }
 
 async function collaborate (id) {
@@ -1422,6 +1439,6 @@ loadConfig().catch(() => {}).finally(() => {
   every(15000, nodeStatus)
   every(60000, storage)
   every(60000, () => showAI().catch(() => {}))
-  every(60000, () => readMetadata().catch(() => {}))
+  every(5 * 60000, () => readMetadata().catch(() => {}))
   every(5 * 60000, findNodes)
 })

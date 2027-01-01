@@ -73,6 +73,7 @@ func (c *Collaborators) Run(ctx context.Context) {
 			log.Infow("nodes with the invite not looked for", "error", err)
 		}
 	})
+	go every(ctx, mirrorInterval, c.refreshMirror)
 	every(ctx, followInterval, c.follow)
 }
 
@@ -96,6 +97,9 @@ func (c *Collaborators) follow(ctx context.Context) {
 		if err != nil && ctx.Err() == nil {
 			log.Infow("collaborator not followed, keeping its files", "peer", id, "error", err)
 		}
+	}
+	if err := c.tidyMirror(ctx); err != nil && ctx.Err() == nil {
+		log.Warnw("tidying the mirrored indexes", "error", err)
 	}
 }
 
@@ -191,18 +195,34 @@ func (c *Collaborators) mirror(ctx context.Context, id peer.ID, state State) err
 		return err
 	}
 
+	records, err := c.store.List(ctx)
+	if err != nil {
+		return err
+	}
+	// A file that is registered already stays as it is: what this node added
+	// itself does not depend on the list of another node.
+	registered := make(map[cid.Cid]struct{}, len(records))
+	for _, rec := range records {
+		registered[rec.Cid] = struct{}{}
+	}
+
+	var added []File
 	listed := make(map[cid.Cid]struct{}, len(state.Files))
 	for _, file := range state.Files {
 		listed[file.Cid] = struct{}{}
 		// What id took from others is left out, unless id is trusted.
 		taken := file.From == "" || trusted && file.passedOn(self)
-		if !taken || slices.Contains(blocked, file.Cid) {
-			continue
+		if _, known := registered[file.Cid]; taken && !known && !slices.Contains(blocked, file.Cid) {
+			added = append(added, file)
 		}
+	}
+	var said Metadata
+	if len(added) > 0 {
+		said = c.indexOf(ctx, id, state).descriptions()
+	}
+	for _, file := range added {
 		// the node id took the file from, if any, is its origin here
-		err := c.store.AddPassedOn(ctx, file.Cid, file.Name, id, file.From)
-		// A file that is registered already stays as it is: what this node
-		// added itself does not depend on the list of another node.
+		err := c.store.AddPassedOn(ctx, file.Cid, titled(file.Name, said[file.Cid]), id, file.From)
 		if errors.Is(err, ondemandpin.ErrAlreadyRegistered) {
 			continue
 		}
@@ -214,6 +234,7 @@ func (c *Collaborators) mirror(ctx context.Context, id peer.ID, state State) err
 		}
 	}
 
+	c.mirrorIndex(ctx, id, state)
 	return c.letGo(ctx, id, listed)
 }
 

@@ -31,13 +31,34 @@ type sighting struct {
 	Path string
 }
 
-// Show returns what id publishes and remembers it.
+// Show returns what id publishes and remembers it. It also mirrors the index, if
+// this node has files from id.
 func (c *Collaborators) Show(ctx context.Context, id peer.ID) (State, error) {
 	state, err := fetchState(ctx, c.api, c.router, id)
 	if err != nil {
 		return State{}, err
 	}
-	return state, c.see(ctx, id, state)
+	if err := c.see(ctx, id, state); err != nil {
+		return state, err
+	}
+	c.mirrorIndex(ctx, id, state)
+	return state, nil
+}
+
+// lastState returns what id published when this node last saw it, or what it
+// publishes now if that is not remembered. It is empty if id is out of reach.
+func (c *Collaborators) lastState(ctx context.Context, id peer.ID) State {
+	ctx, cancel := context.WithTimeout(ctx, indexTimeout)
+	defer cancel()
+	seen, err := c.Seen(ctx)
+	if n := slices.IndexFunc(seen, func(node SeenNode) bool { return node.ID == id }); err == nil && n >= 0 && len(seen[n].State.Files) > 0 {
+		return seen[n].State
+	}
+	state, err := c.Show(ctx, id)
+	if err != nil {
+		log.Infow("a node that files are taken from is out of reach", "peer", id, "error", err)
+	}
+	return state
 }
 
 // see remembers what id publishes. A node that is no longer visible publishes an
