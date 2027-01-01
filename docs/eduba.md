@@ -140,13 +140,18 @@ An added node stays listed, also while it cannot be reached, until its cross for
 This node remembers every other one it has seen, `ipfs eduba peer seen`. One that is offline goes to the end of the list, with what it published last and when it was seen. [`Eduba.RememberNodes`](config.md#edubaremembernodes) switches that off.
 A node was seen when it last renewed its [IPNS name](https://specs.ipfs.tech/ipns/ipns-record/), which it does every 4 hours while it runs, and with every change to what it publishes. So it can be offline for up to 5 hours before the list says so. The time is wrong for a node that changed its `Ipns.RecordLifetime`, and can be a day too early for one with an older version of Eduba.
 Without a renewal the name expires after 48 hours. From then on the node has a cross that forgets it.
-Next to its name a node shows how many files it has, and how many of those were added here: "all of yours", or for example "320 of your files". The files in its folders count as well. A node with an older version of Eduba does not say how many those are, so for that one the entries of its list are counted.
+Next to its name a node shows how many files it has, and how many of those were added here: "all of yours", or for example "320 of your files". The files in its folders count as well, but not those of a folder that it does not have in full. A node with an older version of Eduba does not say how many those are, so for that one the entries of its list are counted.
 A file of another node that is added from there is registered like any other, with `--from` set to that node.
 The two rings on a node start a collaboration, `ipfs eduba collab add`. Its cross then ends the collaboration first.
 On a collaborator three rings take their place. They trust that node further, `ipfs eduba trust add`, and light up: this node then also replicates what that node took from others. Such a file names both nodes, as in "third via host", and a click copies the peer ID of the first.
 The two pages on one of its files add that file alone. What was added here has a filled orange icon: an entry that says "added by you", everything in it when it is a folder, and a file that is listed by itself but is "in one of your folders". One that this node took from another node says "in your files".
 In the files of this node, a file taken from another node shows the name of that node brighter than the name of this one.
 Removing a file that a collaborator lists blocks it, `ipfs eduba block add`.
+
+"Other nodes" shows them as a graph first, together with this node. A click on a node opens it in the list, where everything else described here is.
+The larger the part of their files that two nodes have in common, the closer they are. An arrow leads from a node to one that it collaborates with, and a thick one to one that it trusts. A dotted one means that it took only a single file or folder from there.
+A node does not publish whom it collaborates with. The graph tells it from where the files of a node came from, so a collaboration that brought no files yet shows only if it is one of this node.
+The graph has up to 100 nodes, the list has all of them.
 
 ## Search
 

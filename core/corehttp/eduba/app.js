@@ -1,5 +1,6 @@
 import { api, limit, send, stream, upload } from './api.js'
 import { $, el, icon, action, copier, copy, copyOnClick, redraw, dialogsClosed, openDialog, ask, askName } from './dom.js'
+import { bonds, drawGraph } from './graph.js'
 import { gatewayURL, parseLink, shareLink } from './links.js'
 import { changedMetadata, fillMetadata, remark } from './metadata.js'
 
@@ -12,6 +13,7 @@ const TAIL = 6 // characters of an ID that are enough to tell it from others
 const INDEX_TTL = 2 * 60 * 1000
 const AWAY_AFTER = 5 * 60 * 60 * 1000 // a node that runs renews its name every 4 hours
 const NAME_TTL = 48 * 60 * 60 * 1000 // how long a name is valid without that
+const MOST = 100 // nodes in the graph, which is slow and hard to read with more
 const GOOGLE = 'generativelanguage.googleapis.com'
 const OWN = 'own' // names the list of the own files, as a peer ID or a path names another
 const RESULTS = 'results' // names the list of what the search finds beyond them
@@ -104,6 +106,21 @@ function ago (time) {
 function amount (listed) {
   const count = listed.reduce((sum, { Count = 0 }) => sum + Count, 0)
   return count > 0 || listed.length === 0 ? [count, 'file', 'files'] : [listed.length, 'entry', 'entries']
+}
+
+// The entries that a node has in full, which are those with a number. Without any
+// number it is likely an older version, so all of them count.
+function held (listed) {
+  const full = listed.filter((file) => file.Count)
+  return full.length > 0 ? full : listed
+}
+
+// What a node has, in words. A garbage collection may have taken the list of one
+// that is away.
+function holdings (id) {
+  if (!nodes.has(id)) return 'not reached'
+  const listed = nodes.get(id).Files
+  return listed.length === 0 && away(id) ? '' : plural(...amount(listed))
 }
 
 function plural (n, one, many) {
@@ -469,12 +486,9 @@ function nodeRow (id) {
   button.title = id
   td.append(button)
 
-  // a garbage collection may have taken the list of a node that is away
-  const notes = []
-  if (joined) notes.push(further ? 'trusted' : 'collaborating')
-  if (!nodes.has(id)) notes.push('not reached')
-  else if (listed.length > 0 || !away(id)) notes.push(plural(...amount(listed)))
-  const yours = listed.filter((file) => addedHere(kept.get(file.Cid)))
+  const notes = [holdings(id)]
+  if (joined) notes.unshift(further ? 'trusted' : 'collaborating')
+  const yours = held(listed).filter((file) => addedHere(kept.get(file.Cid)))
   const [part, , unit] = amount(yours)
   if (yours.length > 0) notes.push(yours.length === files.filter(addedHere).length ? 'all of yours' : `${part.toLocaleString()} of your ${unit}`)
   if (away(id)) notes.push(`last seen ${ago(nodes.get(id).SeenAt)}`)
@@ -501,7 +515,7 @@ function nodeRow (id) {
     actions.append(drop)
   }
 
-  tr.append(td, el('td', 'note', notes.join(' · ')), actions)
+  tr.append(td, el('td', 'note', notes.filter(Boolean).join(' · ')), actions)
   if (!opened.has(id)) return [tr]
   return [tr, ...listed.slice(0, upTo(id)).flatMap((file) => offered(id, file)), ...rest(id, listed.length, 1)]
 }
@@ -578,6 +592,67 @@ async function toggle (list, path) {
     listings.set(path, error)
   }
   draw()
+}
+
+// The other nodes as a graph, with this one and those that another one collaborates
+// with. It is drawn again only if something behind it changed.
+let graphed = []
+function graph () {
+  const width = $('graph').clientWidth
+  const listed = known()
+  if (!self || width === 0) return
+  const now = [width, alias, files, ...[...listed].flatMap((id) => [nodes.get(id), away(id), collaborators.has(id), trusted.has(id)])]
+  if (now.length === graphed.length && now.every((value, i) => value === graphed[i])) return
+  graphed = now
+
+  const states = new Map([...listed].slice(0, MOST).map((id) => [id, nodes.get(id)?.Files ?? []]))
+  const links = [...states].flatMap(([id, entries]) => bonds(id, entries))
+  // this node knows whom it collaborates with, the rest it added file by file
+  for (const id of new Set([...collaborators, ...files.map((file) => file.From).filter(Boolean)])) {
+    const bond = trusted.has(id) ? 'trust' : ''
+    links.push({ from: self, to: id, bond: collaborators.has(id) ? bond : 'weak' })
+  }
+  states.set(self, files)
+  for (const { to } of links) if (!states.has(to) && states.size < MOST) states.set(to, [])
+
+  // not every node says how many files an entry is, but another one may
+  const counts = new Map([...states.values()].flat().filter((file) => file.Count).map((file) => [file.Cid, file.Count]))
+  const points = [...states].map(([id, entries]) => {
+    const cids = held(entries).map((file) => file.Cid)
+    const size = cids.reduce((sum, cid) => sum + (counts.get(cid) ?? 1), 0)
+    let kind = nodes.has(id) ? '' : 'unknown'
+    if (id === self) kind = 'self'
+    else if (away(id)) kind = 'away'
+    return {
+      id,
+      name: called(id),
+      note: id === self ? 'this node' : holdings(id),
+      kind,
+      radius: 6 + 4 * Math.log10(1 + size),
+      cids: new Set(cids),
+      listed: listed.has(id)
+    }
+  })
+  drawGraph($('graph').firstElementChild, points, links.filter(({ from, to }) => states.has(from) && states.has(to)), openNode)
+}
+
+// Shows the other nodes as a list or as a graph.
+function view (name) {
+  for (const button of $('view').children) button.ariaPressed = button.value === name
+  $('graph').hidden = name !== 'graph'
+  $('found').parentElement.hidden = name === 'graph'
+  draw()
+}
+
+// Shows a node of the graph in the list, where everything can be done with it.
+function openNode (id) {
+  opened.add(id)
+  view('list')
+  const row = [...$('found').rows].find((tr) => tr.dataset.key === id)
+  row.scrollIntoView({ block: 'nearest' })
+  row.querySelector('button').focus()
+  findFolders()
+  readIndexes()
 }
 
 function toggleNode (id) {
@@ -669,6 +744,8 @@ function draw () {
   $('empty').hidden = files.length > 0 || Boolean(wanted)
   redraw($('results'), results())
   redraw($('found'), [...known()].flatMap(nodeRow))
+  $('nodes').hidden = known().size === 0
+  graph()
   if (editing) $('metadata-others').replaceChildren(...remarks(editing))
 }
 
@@ -1279,13 +1356,15 @@ $('add-peer').onsubmit = async (e) => {
   if (!id) return
   // it is listed at once and opens to show its files as soon as they are read
   peers.add(id)
-  opened.add(id)
   $('peer').value = ''
-  draw()
+  openNode(id)
   readNode(id, '60s').catch(() => {})
 }
 
 copyOnClick($('name'), () => self)
+
+for (const button of $('view').children) button.onclick = () => view(button.value)
+window.addEventListener('resize', graph)
 
 $('rename').append(icon('edit'))
 $('rename').onclick = nameNode

@@ -120,11 +120,11 @@ td:last-child { padding-right: 0; }
 
 .name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .name svg { margin-right: 7px; vertical-align: -3px; }
-.name button, .named, .wide button { padding: 0; border: 0; background: none; font-weight: inherit; }
+.name button, .named, .wide button, .sizes button { padding: 0; border: 0; background: none; font-weight: inherit; }
 /* a button is cut off as a whole, so it shortens its text itself */
 .name button { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .name a { color: inherit; text-decoration: none; }
-.name button:hover, .name a:hover, .named:hover, .wide button:hover { text-decoration: underline; }
+.name button:hover, .name a:hover, .named:hover, .wide button:hover, .sizes button:hover { text-decoration: underline; }
 .away .name { color: var(--dim); }
 /* in the colour of this device, and filled, to be told apart without the colour too */
 .yours .name svg { fill: var(--here); stroke: var(--here); }
@@ -152,7 +152,7 @@ td:last-child { padding-right: 0; }
 /* a row that is one note: why a folder shows nothing, or how much of a long
    list is drawn, with the choice of how much at a time on the right */
 .wide td { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.wide button { color: var(--link); }
+.wide button, .sizes button { color: var(--link); }
 .sizes { display: flex; gap: 8px; margin-left: auto; }
 .sizes [aria-pressed="true"] { color: var(--ink); text-decoration: none; cursor: default; }
 
@@ -233,6 +233,27 @@ h2 { margin: 0 8px 0 0; color: var(--dim); text-transform: uppercase; }
 }
 .others form button { background: var(--night); }
 .others tr:last-child { border-bottom: 0; }
+
+/* the other nodes as a graph */
+#view { justify-content: flex-end; margin-top: 10px; color: var(--dim); }
+#graph > svg { display: block; width: 100%; }
+#graph .legend { justify-content: center; margin: 6px 0 12px; }
+#graph .legend svg { width: 30px; height: 10px; }
+#arrow, .bond { stroke: var(--dim); }
+.bond { stroke-width: 1.25; }
+.bond.trust { stroke-width: 3; }
+.bond.weak { stroke-dasharray: 0.1 5; stroke-width: 2; }
+.point circle { fill: var(--rule); stroke: var(--ink); }
+/* the outline keeps the lines off the names */
+.point text { fill: var(--ink); stroke: var(--field); stroke-width: 5; paint-order: stroke; font-size: 13px; text-anchor: middle; }
+.point .note { fill: var(--dim); font-size: 12px; }
+.point[role="button"] { cursor: pointer; }
+.point[role="button"]:hover circle { stroke: var(--link); }
+.point.self circle { fill: var(--here); stroke: var(--here); }
+.point.away circle { stroke: var(--dim); }
+.point.away text { fill: var(--dim); }
+.point.unknown circle { fill: none; stroke: var(--dim); stroke-dasharray: 2 4; }
+
 #peer { flex: 1 1 220px; min-width: 0; background: var(--night); font-family: var(--mono); font-size: 13px; }
 
 dialog { max-width: calc(100vw - 32px); padding: 0; border: 1px solid var(--rule); border-radius: 3px; background: var(--field); color: var(--ink); }

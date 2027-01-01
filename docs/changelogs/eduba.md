@@ -2,6 +2,11 @@
 
 What is new for those who run an Eduba node, the newest build first. The builds are on the [releases page](https://github.com/gipplab/eduba/releases). What comes from Kubo is in [its own changelogs](../../CHANGELOG.md).
 
+## Next build
+
+- The other nodes show as a graph: who collaborates with whom, and who has the same files. A click on a node leads to the list, which "view: list" shows as well. See [the UI](../eduba.md#how-the-ui-maps-to-the-node).
+- "All of yours" next to another node now means that it has all of your files in full. Before, it was enough that the node lists them.
+
 ## [Build 11](https://github.com/gipplab/eduba/releases/tag/eduba-11), 2027-01-01
 
 ### Search across nodes
