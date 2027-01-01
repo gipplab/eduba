@@ -1389,7 +1389,7 @@ Type: `flag`
 
 ### `Eduba.Search`
 
-Whether a node with [`Eduba.Visible`](#edubavisible) publishes an index of the single files it added, also those inside folders, so that other nodes find them by name. See [Search](eduba.md#search).
+Whether a node with [`Eduba.Visible`](#edubavisible) publishes an index of the single files it added, also those inside folders, so that other nodes find them by name. The [metadata](eduba.md#metadata) that was set on the node is part of it. See [Search](eduba.md#search).
 
 Set it to `false` to withdraw the index and to have no files described by an [AI](#edubaai):
 
@@ -1405,7 +1405,7 @@ Type: `flag`
 
 ### `Eduba.AI`
 
-The service that gives the files in the index a title and keywords, see [Keywords from an AI](eduba.md#keywords-from-an-ai). It is off until `ipfs eduba ai set` stores a key, which is not part of this config. `ipfs eduba ai rm` switches it off again.
+The service that describes the files in the index, see [Keywords from an AI](eduba.md#keywords-from-an-ai). It is off until `ipfs eduba ai set` stores a key, which is not part of this config. `ipfs eduba ai rm` switches it off again.
 
 #### `Eduba.AI.Endpoint`
 

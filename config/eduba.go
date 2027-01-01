@@ -37,7 +37,7 @@ type Eduba struct {
 	// ones inside folders, so that other nodes find them by name.
 	Search Flag `json:",omitempty"`
 
-	// AI is asked for the title and keywords of files, once it has a key.
+	// AI is asked to describe the files, once it has a key.
 	AI EdubaAI `json:",omitzero"`
 }
 

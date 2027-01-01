@@ -132,6 +132,42 @@
     </form>
   </dialog>
 
+  <dialog id="metadata" class="naming" aria-labelledby="metadata-name">
+    <form method="dialog">
+      <p id="metadata-name"></p>
+      <div id="metadata-cid"></div>
+      <label for="metadata-title">Title</label>
+      <input id="metadata-title" type="text" maxlength="200" autocomplete="off">
+      <label for="metadata-keywords">Keywords, separated by commas</label>
+      <textarea id="metadata-keywords" rows="3" autocomplete="off"></textarea>
+      <label for="metadata-source">Source</label>
+      <input id="metadata-source" type="text" maxlength="500" placeholder="Link or DOI" autocomplete="off">
+      <label for="metadata-license">License</label>
+      <select id="metadata-license">
+        <option value="">Not specified</option>
+        <option value="CC0 1.0">CC0 1.0 · no conditions</option>
+        <option value="CC BY 4.0">CC BY 4.0 · credit</option>
+        <option value="CC BY-SA 4.0">CC BY-SA 4.0 · credit, share alike</option>
+        <option value="CC BY-NC 4.0">CC BY-NC 4.0 · credit, non-commercial</option>
+        <option value="CC BY-NC-SA 4.0">CC BY-NC-SA 4.0 · credit, non-commercial, share alike</option>
+        <option value="CC BY-ND 4.0">CC BY-ND 4.0 · credit, no changes</option>
+        <option value="CC BY-NC-ND 4.0">CC BY-NC-ND 4.0 · credit, non-commercial, no changes</option>
+        <option value="MIT">MIT · keep the notice</option>
+        <option value="Apache 2.0">Apache 2.0 · keep the notice, state changes</option>
+        <option value="Public domain">Public domain · no copyright</option>
+        <option value="custom">Custom</option>
+      </select>
+      <input id="metadata-custom" type="text" maxlength="100" placeholder="Name of the license" aria-label="Name of the license" autocomplete="off">
+      <p id="metadata-public" class="note">Visible to other nodes.</p>
+      <ul id="metadata-others"></ul>
+      <div class="choices">
+        <button value="save">Save</button>
+        <button id="metadata-dismiss" value="" formnovalidate></button>
+        <button id="metadata-remove" class="risky" value="remove" formnovalidate>Remove yours</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="ai-dialog" class="naming">
     <form method="dialog">
       <label for="ai-key">AI Studio API key</label>

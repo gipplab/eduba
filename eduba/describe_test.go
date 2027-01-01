@@ -194,6 +194,37 @@ func TestDescribeWithARefusedFile(t *testing.T) {
 	})
 }
 
+func TestDescribeAgainForANewerVersion(t *testing.T) {
+	ai := newFakeAI(t)
+	d := describeTree(t, ai, map[string]string{"a.txt": "a", "b.gif": gifHead})
+	own, err := d.own.list(t.Context())
+	require.NoError(t, err)
+	old := Description{Title: "old"}
+	for _, file := range own {
+		require.NoError(t, putJSON(t.Context(), d.ds, describedKey.ChildString(file.cid.String()), outcome{Description: old}))
+	}
+
+	ai.asked = func() {
+		if len(ai.requests) == 1 {
+			assert.Zero(t, d.status().Described, "the status shows how far it is")
+		}
+	}
+	assert.Equal(t, 2, d.run(6).Described)
+	stored, err := outcomes(t.Context(), d.ds)
+	require.NoError(t, err)
+	for _, file := range own {
+		want := old // stays without a new answer
+		if file.path == "All/a.txt" {
+			want = Description{Title: "about a"}
+		}
+		assert.Equal(t, want, stored[file.cid].Description, file.path)
+	}
+
+	sent := len(ai.requests)
+	d.run(2)
+	assert.Len(t, ai.requests, sent, "every file is sent again only once")
+}
+
 func TestDescribeStopsSendingARefusedKind(t *testing.T) {
 	ai := newFakeAI(t)
 	tree := map[string]string{"a.txt": "a"}

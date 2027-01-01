@@ -100,6 +100,13 @@ export function redraw (list, rows) {
   next.focus({ preventScroll: true })
 }
 
+// Resolves once no dialog is open, so that nobody loses what they are typing.
+export async function dialogsClosed () {
+  for (let open; (open = document.querySelector('dialog[open]'));) {
+    await new Promise((resolve) => open.addEventListener('close', resolve, { once: true }))
+  }
+}
+
 // Opens a dialog. Resolves with the value of the button that closed it, which
 // is empty when it was dismissed.
 export function openDialog (dialog) {

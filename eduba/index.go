@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -35,17 +36,21 @@ const (
 	// limits for what is said about a file, in characters
 	maxTitleLength   = 200
 	maxKeywordLength = 60
-	maxKeywords      = 15
+	maxKeywords      = 30
+	maxSourceLength  = 500
+	maxLicenseLength = 100
 )
 
 // indexKey holds the CID of the index that the state points at.
 var indexKey = datastore.NewKey("/eduba/index")
 
-// index is what a node publishes for the search: every single file that it
-// added itself, also the ones inside folders.
-type index struct {
-	Version int
-	Files   []IndexedFile
+// Index is what a node publishes for the search: every single file that it
+// added itself, also the ones inside folders, and what its user said about
+// files and folders on any node.
+type Index struct {
+	Version  int
+	Files    []IndexedFile
+	Metadata map[cid.Cid]Description `json:",omitempty"`
 }
 
 // IndexedFile is a file with what it can be found by.
@@ -55,17 +60,19 @@ type IndexedFile struct {
 	Description
 }
 
-// Description is what an AI said about a file.
+// Description is what a user or an AI said about a file.
 type Description struct {
 	Title    string   `json:",omitempty"`
 	Keywords []string `json:",omitempty"`
+	Source   string   `json:",omitempty"` // where it comes from, such as a DOI or a link
+	License  string   `json:",omitempty"`
 }
 
 func (d Description) empty() bool {
-	return d.Title == "" && len(d.Keywords) == 0
+	return d.Title == "" && len(d.Keywords) == 0 && d.Source == "" && d.License == ""
 }
 
-// tidy brings what an AI or another node wrote into a form that can be shown.
+// tidy brings a description into a form that can be shown, whoever wrote it.
 func (d Description) tidy() Description {
 	var keywords []string
 	for _, word := range d.Keywords {
@@ -75,7 +82,12 @@ func (d Description) tidy() Description {
 			keywords = append(keywords, word)
 		}
 	}
-	return Description{Title: oneLine(d.Title, maxTitleLength), Keywords: keywords}
+	return Description{
+		Title:    oneLine(d.Title, maxTitleLength),
+		Keywords: keywords,
+		Source:   oneLine(d.Source, maxSourceLength),
+		License:  oneLine(d.License, maxLicenseLength),
+	}
 }
 
 func oneLine(text string, limit int) string {
@@ -93,6 +105,7 @@ type Indexer struct {
 
 	// what the published index has
 	files       []ownFile
+	metadata    map[cid.Cid]written
 	described   int
 	publishedAt time.Time
 }
@@ -137,7 +150,11 @@ func (i *Indexer) sync(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if len(own) == 0 {
+	metadata, err := children[written](ctx, i.ds, metadataKey)
+	if err != nil {
+		return err
+	}
+	if len(own) == 0 && len(metadata) == 0 {
 		return i.withdraw(ctx)
 	}
 	var ai AIStatus
@@ -145,22 +162,22 @@ func (i *Indexer) sync(ctx context.Context) error {
 		return err
 	}
 	refresh := ai.Described != i.described && (ai.done() || time.Since(i.publishedAt) >= refreshInterval)
-	if slices.Equal(own, i.files) && !refresh {
+	if slices.Equal(own, i.files) && reflect.DeepEqual(metadata, i.metadata) && !refresh {
 		return nil
 	}
 	if err := i.publish(ctx, own); err != nil {
 		return err
 	}
-	i.files, i.described, i.publishedAt = own, ai.Described, time.Now()
+	i.files, i.metadata, i.described, i.publishedAt = own, metadata, ai.Described, time.Now()
 	return nil
 }
 
 func (i *Indexer) publish(ctx context.Context, own []ownFile) error {
-	known, err := outcomes(ctx, i.ds)
+	index, err := newIndex(ctx, i.ds, indexed(own))
 	if err != nil {
 		return err
 	}
-	data, err := encodeIndex(indexed(own, known))
+	data, err := encodeIndex(index)
 	if err != nil {
 		return err
 	}
@@ -173,7 +190,7 @@ func (i *Indexer) publish(ctx context.Context, own []ownFile) error {
 
 // withdraw takes the index back. The next state that is published has none.
 func (i *Indexer) withdraw(ctx context.Context) error {
-	i.files = nil
+	i.files, i.metadata = nil, nil
 	published, err := storedCid(ctx, i.ds, indexKey)
 	if err != nil || !published.Defined() {
 		return err
@@ -184,26 +201,52 @@ func (i *Indexer) withdraw(ctx context.Context) error {
 	return i.api.Pin().Rm(ctx, path.FromCid(published))
 }
 
-func indexed(own []ownFile, known map[cid.Cid]outcome) []IndexedFile {
+func indexed(own []ownFile) []IndexedFile {
 	listed := make([]IndexedFile, 0, len(own))
 	for _, file := range own {
-		listed = append(listed, IndexedFile{Cid: file.cid, Path: file.path, Description: known[file.cid].Description})
+		listed = append(listed, IndexedFile{Cid: file.cid, Path: file.path})
 	}
 	return listed
+}
+
+// newIndex adds the descriptions there are by now. What an AI said about a file
+// that the user described is part of its metadata.
+func newIndex(ctx context.Context, ds datastore.Datastore, listed []IndexedFile) (Index, error) {
+	known, err := outcomes(ctx, ds)
+	if err != nil {
+		return Index{}, err
+	}
+	stored, err := children[written](ctx, ds, metadataKey)
+	if err != nil {
+		return Index{}, err
+	}
+	metadata := make(map[cid.Cid]Description, len(stored))
+	for c, said := range stored {
+		metadata[c] = said.completed(known[c].Description)
+		delete(known, c)
+	}
+	for n, file := range listed {
+		listed[n].Description = known[file.Cid].Description
+	}
+	return Index{Version: indexVersion, Files: listed, Metadata: metadata}, nil
 }
 
 // encodeIndex leaves out the last files if there are too many for other nodes
 // to read. It compresses the rest, because a home connection may take seconds
 // for a few hundred kilobytes.
-func encodeIndex(listed []IndexedFile) ([]byte, error) {
-	data, err := json.Marshal(index{Version: indexVersion, Files: listed})
+func encodeIndex(index Index) ([]byte, error) {
+	data, err := json.Marshal(index)
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > maxStateSize {
-		fits := int(0.9 * maxStateSize / float64(len(data)) * float64(len(listed)))
-		log.Warnw("too many files for one index, leaving some out", "files", len(listed), "listed", fits)
-		return encodeIndex(listed[:fits])
+		if len(index.Files) == 0 {
+			return nil, errors.New("too much metadata for one index")
+		}
+		fits := int(0.9 * maxStateSize / float64(len(data)) * float64(len(index.Files)))
+		log.Warnw("too many files for one index, leaving some out", "files", len(index.Files), "listed", fits)
+		index.Files = index.Files[:fits]
+		return encodeIndex(index)
 	}
 	var out bytes.Buffer
 	w := gzip.NewWriter(&out)
@@ -218,72 +261,71 @@ func encodeIndex(listed []IndexedFile) ([]byte, error) {
 
 // decodeIndex reads an index that another node wrote. It bounds what it reads
 // and also what that unpacks to.
-func decodeIndex(r io.Reader) ([]IndexedFile, error) {
+func decodeIndex(r io.Reader) (Index, error) {
 	unpacked, err := gzip.NewReader(io.LimitReader(r, maxStateSize))
 	if err != nil {
-		return nil, fmt.Errorf("decoding index: %w", err)
+		return Index{}, fmt.Errorf("decoding index: %w", err)
 	}
-	var found index
+	var found Index
 	if err := json.NewDecoder(io.LimitReader(unpacked, maxStateSize)).Decode(&found); err != nil {
-		return nil, fmt.Errorf("decoding index: %w", err)
+		return Index{}, fmt.Errorf("decoding index: %w", err)
 	}
 	if found.Version != indexVersion {
-		return nil, fmt.Errorf("decoding index: %w: %d", ErrVersion, found.Version)
+		return Index{}, fmt.Errorf("decoding index: %w: %d", ErrVersion, found.Version)
 	}
 	for n, file := range found.Files {
 		if !file.Cid.Defined() {
-			return nil, errors.New("index lists a file without a CID")
+			return Index{}, errors.New("index lists a file without a CID")
 		}
 		found.Files[n].Description = file.tidy()
 	}
-	return found.Files, nil
+	for c, said := range found.Metadata {
+		found.Metadata[c] = said.tidy()
+	}
+	return found, nil
 }
 
-func fetchIndex(ctx context.Context, api coreiface.CoreAPI, c cid.Cid) ([]IndexedFile, error) {
+func fetchIndex(ctx context.Context, api coreiface.CoreAPI, c cid.Cid) (Index, error) {
 	file, err := openFile(ctx, api, path.FromCid(c))
 	if err != nil {
-		return nil, fmt.Errorf("fetching index: %w", err)
+		return Index{}, fmt.Errorf("fetching index: %w", err)
 	}
 	defer file.Close()
 	return decodeIndex(file)
 }
 
-// ReadIndex returns the single files that the node id publishes, which are
-// none if it publishes no index.
-func ReadIndex(ctx context.Context, api coreiface.CoreAPI, router routing.ValueStore, id peer.ID) ([]IndexedFile, error) {
+// ReadIndex returns the index that the node id publishes, which is empty if it
+// publishes none.
+func ReadIndex(ctx context.Context, api coreiface.CoreAPI, router routing.ValueStore, id peer.ID) (Index, error) {
 	state, err := fetchState(ctx, api, router, id)
 	if err != nil || !state.Index.Defined() {
-		return nil, err
+		return Index{}, err
 	}
 	return fetchIndex(ctx, api, state.Index)
 }
 
-// OwnIndex returns the single files of this node with everything that is
-// described by now, also while it publishes no index. It prefers a published
-// one, since reading thousands of files anew can take a small node seconds.
-func OwnIndex(ctx context.Context, api coreiface.CoreAPI, store *ondemandpin.Store, ds datastore.Datastore) ([]IndexedFile, error) {
-	known, err := outcomes(ctx, ds)
-	if err != nil {
-		return nil, err
-	}
+// OwnIndex returns the index of this node with the descriptions there are by
+// now, also while it publishes none. It takes the files from a published one,
+// since reading thousands of files anew can take a small node seconds.
+func OwnIndex(ctx context.Context, api coreiface.CoreAPI, store *ondemandpin.Store, ds datastore.Datastore) (Index, error) {
 	published, err := storedCid(ctx, ds, indexKey)
 	if err != nil {
-		return nil, err
+		return Index{}, err
 	}
 	if published.Defined() {
-		listed, err := fetchIndex(ctx, api, published)
-		for n, file := range listed {
-			listed[n].Description = known[file.Cid].Description
+		index, err := fetchIndex(ctx, api, published)
+		if err != nil {
+			return Index{}, err
 		}
-		return listed, err
+		return newIndex(ctx, ds, index.Files)
 	}
 	own, err := newInventory(api, store)
 	if err != nil {
-		return nil, err
+		return Index{}, err
 	}
 	found, err := own.list(ctx)
 	if err != nil {
-		return nil, err
+		return Index{}, err
 	}
-	return indexed(found, known), nil
+	return newIndex(ctx, ds, indexed(found))
 }

@@ -1,6 +1,7 @@
 import { api, limit, send, stream, upload } from './api.js'
-import { $, el, icon, action, copier, copy, copyOnClick, redraw, openDialog, ask, askName } from './dom.js'
+import { $, el, icon, action, copier, copy, copyOnClick, redraw, dialogsClosed, openDialog, ask, askName } from './dom.js'
 import { gatewayURL, parseLink, shareLink } from './links.js'
+import { changedMetadata, fillMetadata, remark } from './metadata.js'
 
 const LIVE_TTL = 2 * 60 * 1000
 const MORE_TTL = 60 * 60 * 1000
@@ -21,7 +22,7 @@ const asked = new Map() // Cid -> when this page last asked for that count
 const folders = new Map() // Cid -> true for a folder, once the node has looked
 const opened = new Set() // places of the folders and nodes that are expanded
 const listings = new Map() // path -> entries, or the error from reading them
-const indexes = new Map() // OWN or a peer ID -> the single files of that node, as readIndex left them
+const indexes = new Map() // OWN or a peer ID -> the single files and the metadata of that node, as readIndex left them
 const shown = new Map() // list -> how many of its entries are drawn, once "Show more" added some
 const nodes = new Map() // peer ID -> what that node publishes: its Name, Files and Index, and when it was SeenAt
 let peers = new Set() // peer IDs of the nodes that were added and not forgotten
@@ -36,6 +37,8 @@ let target = 5 // other copies a file should have, until the config is read
 let gateway = '' // where this browser reaches the gateway of the node, empty if it cannot
 let shareGateway = '' // host of the public gateway for copied links
 let step = SIZES.find((size) => size === Number(window.localStorage.getItem(SIZE_KEY))) ?? SIZES[0] // entries a list shows at a time
+let metadata = new Map() // Cid -> the metadata it was given on this node
+let editing = '' // the Cid that the dialog for metadata is open for
 let files = []
 let kept = new Map() // Cid -> the own file with that Cid
 let wanted = '' // what is searched for, in lower case
@@ -48,6 +51,11 @@ function tail (id) {
 
 function title (file) {
   return file.Name || `File ${tail(file.Cid)}`
+}
+
+// What an entry goes by: the title it was given on this node, or its name.
+function displayName (cid, name) {
+  return metadata.get(cid)?.Title || name
 }
 
 // The other copies the node counted at its last check, if that check got an answer.
@@ -102,24 +110,31 @@ function size (n) {
 }
 
 // A file opens under its name, through the gateway of the node.
-function openLink (path, name) {
+function openLink (path, name, text) {
   const open = el('a')
   const encoded = path.split('/').map(encodeURIComponent).join('/')
   open.href = `${gateway}${encoded}?filename=${encodeURIComponent(name)}`
   open.target = '_blank'
   open.rel = 'noopener'
   open.dataset.key = 'name'
-  open.append(icon('file'), name)
+  open.append(icon('file'), text)
   return open
 }
 
 // What every entry offers, a file or a folder, wherever it is listed.
-function links (path, cid) {
+function links (path, cid, name) {
   const actions = el('td', 'actions')
+  const edit = action('edit', 'Metadata')
+  edit.classList.toggle('quiet', !metadata.has(cid))
+  edit.onclick = () => openMetadata(path, cid, name)
+  actions.append(edit, ...copiers(path, cid))
+  return actions
+}
+
+function copiers (path, cid) {
   const print = copier('cid', 'Copy CID', () => cid)
   print.title += ` ${cid}`
-  actions.append(print, copier('link', 'Copy link', () => shareLink(shareGateway, path)))
-  return actions
+  return [print, copier('link', 'Copy link', () => shareLink(shareGateway, path))]
 }
 
 function copies (view) {
@@ -215,20 +230,35 @@ const byName = new Intl.Collator(undefined, { numeric: true })
 function catalog () {
   if (entries) return entries
   const found = new Map()
-  const add = (id, { Cid, Name = '', Folder = '', Title = '', Keywords = [] }) => {
-    const entry = found.get(Cid) ?? { Cid, Name, Folder, Title, Keywords, text: '', holders: new Set() }
+  const add = (id, { Cid, Name = '', Folder = '', Title = '', Keywords = [], Source = '', License = '' }) => {
+    const entry = found.get(Cid) ?? { Cid, Name, Folder, Title, Keywords, License, text: '', holders: new Set() }
     entry.Name ||= Name
     entry.Title ||= Title
+    entry.License ||= License
     if (entry.Keywords.length === 0) entry.Keywords = Keywords
-    entry.text += ` ${Name} ${Title} ${Keywords.join(' ')}`.toLowerCase()
+    entry.text += ` ${Name} ${Title} ${Keywords.join(' ')} ${Source} ${License}`.toLowerCase()
     entry.holders.add(id)
     found.set(Cid, entry)
   }
   for (const id of [OWN, ...nodes.keys()]) for (const file of indexes.get(id)?.files ?? []) add(id, file)
   for (const [id, { Files }] of nodes) for (const file of Files) add(id, file)
+  // The metadata of every node helps to find a file. Only that of this node and
+  // of those that have the file shows, so that nobody renames the files of others.
+  for (const id of [...nodes.keys(), OWN]) {
+    for (const [cid, said] of indexes.get(id)?.metadata ?? []) {
+      const entry = found.get(cid)
+      if (!entry) continue
+      entry.text += ` ${words(said)}`.toLowerCase()
+      if (id === OWN || entry.holders.has(id)) Object.assign(entry, said)
+    }
+  }
   entries = new Map([...found].sort(([, a], [, b]) =>
     b.holders.has(OWN) - a.holders.has(OWN) || byName.compare(a.Title || a.Name, b.Title || b.Name)))
   return entries
+}
+
+function words (said = {}) {
+  return Object.values(said).flat().join(' ')
 }
 
 // Whether the search is for a file: by words that are all in the text about
@@ -244,7 +274,10 @@ function fits (cid, text) {
 // The own files that the search is for.
 function matching () {
   if (!wanted) return files
-  return files.filter((file) => fits(file.Cid, `${title(file)} ${catalog().get(file.Cid)?.text ?? ''}`.toLowerCase()))
+  return files.filter((file) => {
+    const text = [title(file), words(metadata.get(file.Cid)), catalog().get(file.Cid)?.text]
+    return fits(file.Cid, text.join(' ').toLowerCase())
+  })
 }
 
 // What the search finds beyond them.
@@ -276,13 +309,15 @@ function opener (kind, label, key, onClick) {
 }
 
 // A click on the name opens the entry: a folder in place, a file in the
-// browser, if the gateway is in reach.
-function nameCell (list, path, name, folder, depth) {
+// browser, if the gateway is in reach. The text may be a title, which has the
+// name as its tooltip.
+function nameCell (list, path, name, text, folder, depth) {
   const td = el('td', 'name')
   td.style.setProperty('--depth', depth)
-  if (folder) td.append(opener('folder', name, place(list, path), () => toggle(list, path)))
-  else if (gateway) td.append(openLink(path, name))
-  else td.append(icon('file'), name)
+  if (text !== name) td.title = name
+  if (folder) td.append(opener('folder', text, place(list, path), () => toggle(list, path)))
+  else if (gateway) td.append(openLink(path, name, text))
+  else td.append(icon('file'), text)
   return td
 }
 
@@ -312,13 +347,13 @@ function row (file) {
   const count = el('td')
   count.append(copies(view))
 
-  const actions = links(path, file.Cid)
+  const actions = links(path, file.Cid, view.name)
   const remove = action('remove', 'Remove')
   remove.classList.add('quiet')
   remove.onclick = () => removeFile(file, view)
   actions.append(remove)
 
-  tr.append(nameCell(OWN, path, view.name, folder, 0), sourceCell(file), count, actions)
+  tr.append(nameCell(OWN, path, view.name, displayName(file.Cid, view.name), folder, 0), sourceCell(file), count, actions)
   return [tr, ...inside(OWN, path, 1)]
 }
 
@@ -339,7 +374,8 @@ function inside (list, path, depth, yours) {
     const tr = el('tr', mine ? 'inside yours' : 'inside')
     tr.dataset.key = place(list, child)
     const note = el('td', 'note', folder ? '' : size(entry.Size))
-    tr.append(nameCell(list, child, entry.Name, folder, depth), note, links(child, entry.Hash))
+    const name = nameCell(list, child, entry.Name, displayName(entry.Hash, entry.Name), folder, depth)
+    tr.append(name, note, links(child, entry.Hash, entry.Name))
     rows.push(tr, ...inside(list, child, depth + 1, mine))
   }
   return [...rows, ...rest(place(list, path), listing.length, depth)]
@@ -471,18 +507,18 @@ function offered (id, file) {
 }
 
 // A file or folder in a list of other nodes or of results. take adds it here.
-function entryRow (list, cid, { name, note, depth, yours, take }) {
+function entryRow (list, cid, { name, text = displayName(cid, name), note, depth, yours, take }) {
   const path = `/ipfs/${cid}`
   const folder = folders.get(cid)
   const tr = el('tr', yours ? 'inside offered yours' : 'inside offered')
   tr.dataset.key = place(list, path)
-  const actions = links(path, cid)
+  const actions = links(path, cid, name)
   if (take) {
     const add = action('replicate', blocked.has(cid) ? 'Take on again' : 'Add to your files')
     add.onclick = take
     actions.append(add)
   }
-  tr.append(nameCell(list, path, name, folder, depth), el('td', 'note', note), actions)
+  tr.append(nameCell(list, path, name, text, folder, depth), el('td', 'note', note), actions)
   return [tr, ...inside(list, path, depth + 1, yours)]
 }
 
@@ -494,9 +530,9 @@ function result (entry) {
   let where = yours ? `in ${entry.Folder}` : nodeName(others[0])
   if (!yours && others.length > 1) where += ` and ${others.length - 1} more`
   const name = title(entry)
-  const note = entry.Title ? `${name} · ${where}` : where
+  const note = [entry.Title && name, where, entry.License].filter(Boolean).join(' · ')
   const take = yours ? undefined : () => takeOn(others[0], entry)
-  const [tr, ...rows] = entryRow(RESULTS, entry.Cid, { name: entry.Title || name, note, depth: 0, yours, take })
+  const [tr, ...rows] = entryRow(RESULTS, entry.Cid, { name, text: entry.Title || name, note, depth: 0, yours, take })
   tr.title = entry.Keywords.join(', ')
   tr.cells[1].title = yours || !entry.Folder ? note : `${note} · in ${entry.Folder}`
   return [tr, ...rows]
@@ -570,11 +606,13 @@ function fromIndex ({ Path = '', ...file }) {
   return { ...file, Name, Folder: folders.join('/') }
 }
 
-const readIndex = limit(2, async (id) => {
-  const index = { cid: nodes.get(id)?.Index, files: indexes.get(id)?.files ?? [], read: false }
+async function readIndex (id) {
+  const last = indexes.get(id)
+  const index = { cid: nodes.get(id)?.Index, files: last?.files ?? [], metadata: last?.metadata ?? new Map(), read: false }
   try {
     const [answer] = await api('eduba/index', id === OWN ? {} : { arg: id, timeout: '20s' })
     index.files = answer.Files.map(fromIndex)
+    index.metadata = new Map(Object.entries(answer.Metadata ?? {}))
     index.read = true
     for (const file of index.files) folders.set(file.Cid, false)
   } catch {
@@ -583,7 +621,8 @@ const readIndex = limit(2, async (id) => {
   indexes.set(id, { ...index, at: Date.now() })
   entries = undefined
   draw()
-})
+}
+const readInTurn = limit(2, readIndex)
 
 // Whether to read an index: for the first time, again after it did not work,
 // or because the node has published another one. This node does not say when its
@@ -594,18 +633,18 @@ function outdated (id) {
   return id === OWN || !last?.read || last.cid !== nodes.get(id).Index
 }
 
-// A search needs the indexes of all nodes, and an open node that of this one,
-// to mark the files that were added here.
+// A search and the dialog for metadata need the indexes of all nodes, and an open
+// node that of this one, to mark the files that were added here.
 let searching = false
 async function readIndexes () {
   if (searching) return
   let needed = []
-  if (wanted) needed = [OWN, ...reachable()]
+  if (wanted || editing) needed = [OWN, ...reachable()]
   else if ([...nodes.keys()].some((id) => opened.has(id))) needed = [OWN]
   const due = needed.filter(outdated)
   if (due.length === 0) return
   searching = true
-  await Promise.all(due.map(readIndex))
+  await Promise.all(due.map(readInTurn))
   searching = false
   draw()
   findFolders()
@@ -618,6 +657,7 @@ function draw () {
   $('empty').hidden = files.length > 0 || Boolean(wanted)
   redraw($('results'), results())
   redraw($('found'), [...known()].flatMap(nodeRow))
+  if (editing) $('metadata-others').replaceChildren(...remarks(editing))
 }
 
 function banner (text) {
@@ -658,7 +698,9 @@ function explain (error) {
 }
 
 // An item becomes one entry of the list: a file, or a folder with all its parts.
+// Once all are uploaded, the user is asked for the metadata of each.
 async function addItems (items) {
+  const uploaded = []
   for (const item of items) {
     const j = job(item.name)
     try {
@@ -667,11 +709,16 @@ async function addItems (items) {
       const root = added.find((entry) => entry.Name === item.name)
       folders.set(root.Hash, item.parts[0].path !== item.name)
       await api('pin/ondemand/add', { arg: root.Hash, name: item.name, adopt: true })
+      uploaded.push([`/ipfs/${root.Hash}`, root.Hash, item.name])
       j.done()
     } catch (error) {
       j.fail(error)
     }
     await refresh()
+  }
+  while (uploaded.length > 0) {
+    const dismiss = uploaded.length > 1 ? `Skip all ${uploaded.length}` : 'Skip'
+    if (!await editMetadata(...uploaded.shift(), dismiss)) return
   }
 }
 
@@ -725,16 +772,75 @@ async function change (request) {
 async function removeFile (file, view) {
   // a collaborator's file would come back with its next list, so it is blocked
   const source = collaborators.has(file.From) ? file.From : ''
+  const name = displayName(file.Cid, view.name)
   let question = view.here
-    ? `Remove "${view.name}"? This device deletes its copy.`
-    : `Remove "${view.name}" from your files?`
+    ? `Remove "${name}"? This device deletes its copy.`
+    : `Remove "${name}" from your files?`
+  if (metadata.has(file.Cid)) question += ' Its metadata goes too.'
   if (source) question += ` ${nodeName(source)} lists it, and this device will not take it on again.`
   if (!await ask(question, [['', 'Keep'], ['ok', 'Remove', true]])) return
 
   await change(async () => {
     await api(source ? 'eduba/block/add' : 'pin/ondemand/rm', { arg: file.Cid })
     if (source) blocked.add(file.Cid)
+    if (metadata.has(file.Cid)) await changeMetadata('rm', { arg: file.Cid })
   })
+}
+
+async function readMetadata () {
+  const [answer] = await api('eduba/metadata/ls')
+  metadata = new Map(Object.entries(answer.Metadata))
+  draw()
+}
+
+async function changeMetadata (cmd, params) {
+  await api(`eduba/metadata/${cmd}`, params)
+  if (indexes.has(OWN)) indexes.get(OWN).at = 0 // it has changed as well
+  await readMetadata()
+}
+
+// What a node says about a file or folder. The words of its user come first.
+function saidBy (id, cid) {
+  const index = indexes.get(id)
+  return index?.metadata.get(cid) ?? index?.files.find((file) => file.Cid === cid) ?? {}
+}
+
+function remarks (cid) {
+  return [...nodes.keys()].map((id) => remark(nodeName(id), saidBy(id, cid))).filter(Boolean)
+}
+
+// Shows what is said about a file or folder, and changes what this node says.
+// Resolves with the choice of the user, which is empty for the button to dismiss.
+async function editMetadata (path, cid, name, dismiss = 'Cancel') {
+  if (!metadata.has(cid) && outdated(OWN)) await readIndex(OWN)
+  await dialogsClosed()
+  const own = metadata.get(cid)
+  fillMetadata(own ?? saidBy(OWN, cid))
+  $('metadata-name').textContent = name
+  $('metadata-cid').replaceChildren(el('span', '', cid), ...copiers(path, cid))
+  $('metadata-dismiss').textContent = dismiss
+  $('metadata-remove').hidden = !own
+
+  editing = cid
+  draw()
+  readIndexes()
+  const choice = await openDialog($('metadata'))
+  editing = ''
+  if (choice === 'remove') await change(() => changeMetadata('rm', { arg: cid }))
+  const changed = changedMetadata()
+  if (choice === 'save' && changed.length > 0) {
+    await change(() => changeMetadata('set', [['arg', cid], ...changed]))
+  }
+  return choice
+}
+
+// The dialog can take a moment to open, and further clicks do nothing until it is closed.
+let opening = false
+async function openMetadata (path, cid, name) {
+  if (opening) return
+  opening = true
+  await editMetadata(path, cid, name)
+  opening = false
 }
 
 async function takeOn (id, file) {
@@ -870,8 +976,8 @@ async function leave (id) {
 function aiProgress ({ Active, Files, Described, NameOnly, Problem }) {
   if (!Active) return Problem ? `Off: ${Problem}` : ''
   if (Files === 0) return 'No files described yet.'
-  let text = `${Described.toLocaleString()} of ${Files.toLocaleString()} files have keywords`
-  if (NameOnly > 0) text += `, ${NameOnly.toLocaleString()} only their name`
+  let text = `${Described.toLocaleString()} of ${Files.toLocaleString()} files described`
+  if (NameOnly > 0) text += `, ${NameOnly.toLocaleString()} found by name only`
   if (Problem) return `${text}. Waiting: ${Problem}`
   return Described + NameOnly < Files ? `${text}. Working on the rest.` : text
 }
@@ -1034,6 +1140,7 @@ async function loadConfig () {
   alias = config.Eduba?.Alias || ''
   shareGateway = config.Eduba?.ShareGateway || ''
   $('ai').hidden = config.Eduba?.Search === false
+  $('metadata-public').hidden = !config.Eduba?.Visible || config.Eduba?.Search === false
   showName()
 
   if (!config.Experimental?.OnDemandPinningEnabled) {
@@ -1224,5 +1331,6 @@ loadConfig().catch(() => {}).finally(() => {
   every(15000, nodeStatus)
   every(60000, storage)
   every(60000, () => showAI().catch(() => {}))
+  every(60000, () => readMetadata().catch(() => {}))
   every(5 * 60000, findNodes)
 })

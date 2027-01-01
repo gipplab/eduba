@@ -97,6 +97,63 @@ func TestEdubaSearch(t *testing.T) {
 	})
 }
 
+func TestEdubaMetadata(t *testing.T) {
+	t.Parallel()
+
+	t.Run("it is published, also for files of other nodes", func(t *testing.T) {
+		t.Parallel()
+		nodes := harness.NewT(t).NewNodes(2).Init("--profile=test,eduba")
+		first, second := nodes[0], nodes[1]
+		folder := edubaRegisterFolder(t, first, "Papers", map[string]string{"106590.txt": "a paper"})
+		foreign := second.IPFSAddStr("only the second node has this")
+		first.IPFS("eduba", "metadata", "set", "--title", "Harvest 2025", "--keywords", "rye", folder)
+		first.IPFS("eduba", "metadata", "set", "--keywords", "wheat, climate", folder)
+		nodes.StartDaemons().Connect()
+		defer nodes.StopDaemons()
+		id := first.PeerID().String()
+		aboutFolder := folder + `  title="Harvest 2025"  keywords="wheat, climate"`
+		aboutForeign := foreign + `  keywords="tablets"  source="10.1234/abc"  license="CC BY 4.0"`
+
+		assert.Equal(t, aboutFolder, first.IPFS("eduba", "metadata", "ls").Stdout.Trimmed())
+		assert.NotEqual(t, 0, first.RunIPFS("eduba", "metadata", "set", foreign).ExitCode(), "there is nothing to set")
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			read := second.RunIPFS("eduba", "index", id).Stdout.String()
+			assert.Contains(ct, read, `path="Papers/106590.txt"`)
+			assert.Contains(ct, read, aboutFolder)
+		}, time.Minute, time.Second)
+
+		first.IPFS("eduba", "metadata", "set", "--keywords", "tablets", "--source", "10.1234/abc", "--license", "CC BY 4.0", foreign)
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Contains(ct, second.RunIPFS("eduba", "index", id).Stdout.String(), aboutForeign)
+		}, time.Minute, time.Second)
+
+		first.IPFS("eduba", "metadata", "rm", folder)
+		assert.Equal(t, aboutForeign, first.IPFS("eduba", "metadata", "ls").Stdout.Trimmed())
+		assert.NotContains(t, first.IPFS("eduba", "index").Stdout.String(), "Harvest")
+	})
+
+	t.Run("Eduba.Search keeps it on the node", func(t *testing.T) {
+		t.Parallel()
+		node := harness.NewT(t).NewNode().Init("--profile=test,eduba")
+		cid := node.IPFSAddStr("a file that is not listed")
+		node.IPFS("eduba", "metadata", "set", "--title", "Harvest", cid)
+		node.StartDaemon("--offline")
+		defer node.StopDaemon()
+		id := node.PeerID().String()
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			assert.Contains(ct, node.RunIPFS("eduba", "index", id).Stdout.String(), "Harvest", "also without files")
+		}, time.Minute, time.Second)
+
+		node.IPFS("config", "--json", "Eduba.Search", "false")
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			read := node.RunIPFS("eduba", "index", id)
+			assert.Equal(ct, 0, read.ExitCode())
+			assert.Empty(ct, read.Stdout.Trimmed())
+		}, time.Minute, time.Second)
+		assert.Contains(t, node.IPFS("eduba", "metadata", "ls").Stdout.String(), "Harvest")
+	})
+}
+
 // fakeGemini stands in for the Gemini API and keeps what it was sent.
 type fakeGemini struct {
 	*httptest.Server
@@ -121,7 +178,7 @@ func newFakeGemini(t *testing.T) *fakeGemini {
 
 		answer := []map[string]any{}
 		for i := range strings.Count(string(body), `"inlineData"`) {
-			answer = append(answer, map[string]any{"file": i + 1, "title": "Rain in Konstanz", "keywords": []string{"weather", "lake"}})
+			answer = append(answer, map[string]any{"file": i + 1, "title": "Rain in Konstanz", "keywords": []string{"weather", "lake"}, "source": "10.1234/rain", "license": "MIT"})
 		}
 		text, _ := json.Marshal(answer)
 		_ = json.NewEncoder(w).Encode(map[string]any{"candidates": []any{
@@ -183,7 +240,7 @@ func TestEdubaAI(t *testing.T) {
 		}, time.Minute, time.Second)
 		require.EventuallyWithT(t, func(ct *assert.CollectT) {
 			assert.Contains(ct, second.RunIPFS("eduba", "index", id).Stdout.String(),
-				`path="Papers/106590.txt"  title="Rain in Konstanz"  keywords="weather, lake"`)
+				`path="Papers/106590.txt"  title="Rain in Konstanz"  keywords="weather, lake"  source="10.1234/rain"  license="MIT"`)
 		}, time.Minute, time.Second)
 
 		// no command shows the key

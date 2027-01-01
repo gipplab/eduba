@@ -38,7 +38,7 @@ func TestEduba(t *testing.T) {
 		res := node.APIClient().Get("/eduba/")
 		assert.Equal(t, http.StatusOK, res.StatusCode)
 		assert.Contains(t, res.Body, "<title>Eduba</title>")
-		for _, script := range []string{"app.js", "api.js", "dom.js", "links.js"} {
+		for _, script := range []string{"app.js", "api.js", "dom.js", "links.js", "metadata.js"} {
 			assert.Equal(t, http.StatusOK, node.APIClient().Get("/eduba/"+script).StatusCode, script)
 		}
 	})

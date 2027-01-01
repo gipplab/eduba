@@ -46,7 +46,7 @@ func TestAsk(t *testing.T) {
 		body, err := io.ReadAll(r.Body)
 		assert.NoError(t, err)
 		assert.NoError(t, json.Unmarshal(body, &got))
-		_, _ = w.Write(said(t, `[{"file":2,"title":"Second","keywords":["b"]},{"file":1,"title":"First","keywords":["a"]}]`))
+		_, _ = w.Write(said(t, `[{"file":2,"title":"Second","keywords":["b"],"source":"","license":""},{"file":1,"title":"First","keywords":["a"],"source":"10.1234/abc","license":"MIT"}]`))
 	}))
 	defer server.Close()
 
@@ -56,7 +56,10 @@ func TestAsk(t *testing.T) {
 		{name: "b.png", kind: "image/png", data: []byte{0, 1, 2, 3}},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, []Description{{Title: "First", Keywords: []string{"a"}}, {Title: "Second", Keywords: []string{"b"}}}, answers)
+	assert.Equal(t, []Description{
+		{Title: "First", Keywords: []string{"a"}, Source: "10.1234/abc", License: "MIT"},
+		{Title: "Second", Keywords: []string{"b"}},
+	}, answers)
 
 	require.Len(t, got.Contents, 1)
 	parts := got.Contents[0].Parts

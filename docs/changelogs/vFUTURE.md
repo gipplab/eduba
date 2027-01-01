@@ -85,7 +85,9 @@ A visible Eduba node now publishes an index of the single files it added, also t
 $ ipfs config --json Eduba.Search false
 ```
 
-With a key for the Gemini API, `ipfs eduba ai set` has an AI add titles and keywords to the index. The files of the node are then sent to Google. This is off without a key, and `ipfs eduba ai rm` switches it off again. See [Search](https://github.com/gipplab/eduba/blob/master/docs/eduba.md#search).
+`ipfs eduba metadata set`, or the pencil in the UI, gives a file or folder a title, keywords, a source and a license. The UI also asks for them after an upload. They are part of the index, so the same switch keeps them on the node.
+
+With a key for the Gemini API, `ipfs eduba ai set` has an AI add titles and keywords to the index, and the source and license if a file states them. The files of the node are then sent to Google. Files that were described before the AI was asked for a source and license are sent once more. This is off without a key, and `ipfs eduba ai rm` switches it off again. See [Search](https://github.com/gipplab/eduba/blob/master/docs/eduba.md#search).
 
 #### Eduba nodes that are offline stay listed
 

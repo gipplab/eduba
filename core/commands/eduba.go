@@ -2,8 +2,11 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,6 +16,7 @@ import (
 	"github.com/ipfs/kubo/config"
 	"github.com/ipfs/kubo/core"
 	cmdenv "github.com/ipfs/kubo/core/commands/cmdenv"
+	"github.com/ipfs/kubo/core/commands/cmdutils"
 	"github.com/ipfs/kubo/eduba"
 	irouting "github.com/ipfs/kubo/routing"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -20,8 +24,12 @@ import (
 )
 
 const (
-	edubaNumOptionName   = "num"
-	edubaPruneOptionName = "prune"
+	edubaNumOptionName      = "num"
+	edubaPruneOptionName    = "prune"
+	edubaTitleOptionName    = "title"
+	edubaKeywordsOptionName = "keywords"
+	edubaSourceOptionName   = "source"
+	edubaLicenseOptionName  = "license"
 
 	// edubaSearchTime bounds the search for nodes, which has no natural end.
 	edubaSearchTime = 30 * time.Second
@@ -47,6 +55,7 @@ invite code a node collaborates with everyone who accepts it.
 		"nodes":    edubaNodesCmd,
 		"show":     edubaShowCmd,
 		"index":    edubaIndexCmd,
+		"metadata": edubaMetadataCmd,
 		"ai":       edubaAICmd,
 		"peer":     edubaPeerCmd,
 		"collab":   edubaCollabCmd,
@@ -222,7 +231,8 @@ type EdubaIndexedFileOutput struct {
 }
 
 type EdubaIndexOutput struct {
-	Files []EdubaIndexedFileOutput
+	Files    []EdubaIndexedFileOutput
+	Metadata map[cid.Cid]eduba.Description `json:",omitempty"`
 }
 
 var edubaIndexCmd = &cmds.Command{
@@ -232,7 +242,11 @@ var edubaIndexCmd = &cmds.Command{
 		ShortDescription: `
 Lists every file that the peer added itself, also the ones inside folders, so
 that they can be searched by name. A file that an AI described has a title and
-keywords as well, see 'ipfs eduba ai --help'.
+keywords as well, and may have a source and license, see
+'ipfs eduba ai --help'.
+
+What the user of the peer said about files and folders comes last, see
+'ipfs eduba metadata --help'.
 
 Without a peer ID this lists the files of this node. Nothing is listed for a
 peer that has Eduba.Search switched off.
@@ -252,22 +266,25 @@ peer that has Eduba.Search switched off.
 			return err
 		}
 
-		var files []eduba.IndexedFile
+		var index eduba.Index
 		if len(req.Arguments) == 0 {
-			files, err = eduba.OwnIndex(req.Context, api, n.OnDemandPinStore, n.Repo.Datastore())
+			index, err = eduba.OwnIndex(req.Context, api, n.OnDemandPinStore, n.Repo.Datastore())
 		} else {
 			var id peer.ID
 			if id, err = edubaPeerArg(req); err != nil {
 				return err
 			}
-			files, err = eduba.ReadIndex(req.Context, api, edubaRouter(req, n), id)
+			index, err = eduba.ReadIndex(req.Context, api, edubaRouter(req, n), id)
 		}
 		if err != nil {
 			return err
 		}
 
-		out := EdubaIndexOutput{Files: make([]EdubaIndexedFileOutput, 0, len(files))}
-		for _, file := range files {
+		out := EdubaIndexOutput{
+			Files:    make([]EdubaIndexedFileOutput, 0, len(index.Files)),
+			Metadata: index.Metadata,
+		}
+		for _, file := range index.Files {
 			out.Files = append(out.Files, EdubaIndexedFileOutput{
 				Cid:         file.Cid.String(),
 				Path:        file.Path,
@@ -280,14 +297,163 @@ peer that has Eduba.Search switched off.
 		cmds.Text: cmds.MakeTypedEncoder(func(req *cmds.Request, w io.Writer, out *EdubaIndexOutput) error {
 			for _, file := range out.Files {
 				fmt.Fprintf(w, "%s  path=%q", file.Cid, file.Path)
-				if file.Title != "" {
-					fmt.Fprintf(w, "  title=%q", file.Title)
-				}
-				if len(file.Keywords) > 0 {
-					fmt.Fprintf(w, "  keywords=%q", strings.Join(file.Keywords, ", "))
-				}
+				printDescription(w, file.Description)
 				fmt.Fprintln(w)
 			}
+			printMetadata(w, out.Metadata)
+			return nil
+		}),
+	},
+}
+
+func printDescription(w io.Writer, said eduba.Description) {
+	if said.Title != "" {
+		fmt.Fprintf(w, "  title=%q", said.Title)
+	}
+	if len(said.Keywords) > 0 {
+		fmt.Fprintf(w, "  keywords=%q", strings.Join(said.Keywords, ", "))
+	}
+	if said.Source != "" {
+		fmt.Fprintf(w, "  source=%q", said.Source)
+	}
+	if said.License != "" {
+		fmt.Fprintf(w, "  license=%q", said.License)
+	}
+}
+
+func printMetadata(w io.Writer, metadata map[cid.Cid]eduba.Description) {
+	byString := func(a, b cid.Cid) int { return strings.Compare(a.String(), b.String()) }
+	for _, c := range slices.SortedFunc(maps.Keys(metadata), byString) {
+		fmt.Fprint(w, c)
+		printDescription(w, metadata[c])
+		fmt.Fprintln(w)
+	}
+}
+
+var edubaMetadataCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Give files and folders a title, keywords, source and license.",
+		ShortDescription: `
+Any file or folder can have them, also one that only other nodes have. They
+take the place of what an AI said about a file of this node.
+
+A visible node publishes them in its index, so that others find the file by
+them. Eduba.Search = false in the config keeps them on this node.
+`,
+	},
+	Subcommands: map[string]*cmds.Command{
+		"set": edubaMetadataSetCmd,
+		"rm":  edubaMetadataRmCmd,
+		"ls":  edubaMetadataLsCmd,
+	},
+}
+
+var edubaMetadataSetCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Set the metadata of a CID.",
+		ShortDescription: `
+Changes only what is given, and an empty value clears it:
+
+  $ ipfs eduba metadata set --title "Harvest" --keywords "wheat,climate" <cid>
+
+What is still missing when an AI describes the file comes from the AI.
+'ipfs eduba metadata rm' goes back to everything the AI said.
+`,
+	},
+	Arguments: []cmds.Argument{
+		cmds.StringArg("cid", true, false, "CID of the file or folder."),
+	},
+	Options: []cmds.Option{
+		cmds.StringOption(edubaTitleOptionName, "What it is, in a few words."),
+		cmds.DelimitedStringsOption(",", edubaKeywordsOptionName, "Words to find it by, separated by commas."),
+		cmds.StringOption(edubaSourceOptionName, "Where it comes from, such as a link or a DOI."),
+		cmds.StringOption(edubaLicenseOptionName, "What others may do with it, such as \"CC BY 4.0\"."),
+	},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		n, err := cmdenv.GetNode(env)
+		if err != nil {
+			return err
+		}
+		target, err := cmdutils.CidFromArg(req.Arguments[0])
+		if err != nil {
+			return err
+		}
+		said, err := eduba.CurrentMetadata(req.Context, n.Repo.Datastore(), target)
+		if err != nil {
+			return err
+		}
+		given := false
+		for option, field := range map[string]*string{
+			edubaTitleOptionName:   &said.Title,
+			edubaSourceOptionName:  &said.Source,
+			edubaLicenseOptionName: &said.License,
+		} {
+			if value, ok := req.Options[option].(string); ok {
+				*field, given = value, true
+			}
+		}
+		if keywords, ok := req.Options[edubaKeywordsOptionName].([]string); ok {
+			said.Keywords, given = keywords, true
+		}
+		if !given {
+			return errors.New("give a title, keywords, a source or a license")
+		}
+		return eduba.SetMetadata(req.Context, n.Repo.Datastore(), target, said)
+	},
+}
+
+var edubaMetadataRmCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Remove the metadata of CIDs.",
+	},
+	Arguments: []cmds.Argument{
+		cmds.StringArg("cid", true, true, "CID(s) of the files or folders."),
+	},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		n, err := cmdenv.GetNode(env)
+		if err != nil {
+			return err
+		}
+		for _, arg := range req.Arguments {
+			target, err := cmdutils.CidFromArg(arg)
+			if err != nil {
+				return err
+			}
+			if err := eduba.RemoveMetadata(req.Context, n.Repo.Datastore(), target); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
+}
+
+type EdubaMetadataOutput struct {
+	Metadata map[cid.Cid]eduba.Description
+}
+
+var edubaMetadataLsCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "List the metadata that was set on this node.",
+	},
+	Type: EdubaMetadataOutput{},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		n, err := cmdenv.GetNode(env)
+		if err != nil {
+			return err
+		}
+		metadata, err := eduba.ReadMetadata(req.Context, n.Repo.Datastore())
+		if err != nil {
+			return err
+		}
+		return res.Emit(&EdubaMetadataOutput{Metadata: metadata})
+	},
+	Encoders: cmds.EncoderMap{
+		cmds.Text: cmds.MakeTypedEncoder(func(req *cmds.Request, w io.Writer, out *EdubaMetadataOutput) error {
+			printMetadata(w, out.Metadata)
 			return nil
 		}),
 	},
@@ -299,9 +465,9 @@ var edubaAICmd = &cmds.Command{
 		Tagline: "Have an AI describe the files of this node for the search.",
 		ShortDescription: `
 With a key for the Gemini API, every file that was added to this node is sent
-to Google once. The title and keywords that come back are published in the
-index of the node. Without a key nothing is sent, and files are found by their
-names.
+to Google. The title and keywords that come back, and the source and license
+if the file states them, are published in the index of the node. Without a key
+nothing is sent, and files are found by their names.
 
 Archives, programs and files over 20 MiB are not sent, and neither are files
 that this node took from others.
@@ -364,7 +530,7 @@ var edubaAIRmCmd = &cmds.Command{
 	Helptext: cmds.HelpText{
 		Tagline: "Forget the key for the AI and stop sending files.",
 		ShortDescription: `
-The titles and keywords that this node has stay in its index.
+What the AI said so far stays in the index of this node.
 `,
 	},
 	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {

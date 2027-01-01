@@ -99,6 +99,7 @@ A click on a file then leads to the gateway under the address the UI was opened 
 - Collaboration, see below: `ipfs eduba collab` and `ipfs eduba block`. A file that a collaborator stops listing waits before it goes: `ipfs eduba unlisted` and [`Eduba.DropDelay`](config.md#edubadropdelay).
 - Trust in selected collaborators, see below: `ipfs eduba trust`. It extends a collaboration to the files that node took from others.
 - An index of the single files behind what a node added, so that others find them by name, see [below](#search): `ipfs eduba index` and [`Eduba.Search`](config.md#edubasearch).
+- A title, keywords, source and license for files and folders, see [below](#metadata): `ipfs eduba metadata`.
 - Titles and keywords from an AI for that index, see [below](#keywords-from-an-ai): `ipfs eduba ai` and [`Eduba.AI`](config.md#edubaai). It is off until it is given a key.
 - An invite code, see below: `ipfs eduba invite`. With it this node collaborates with everyone who accepts it.
 - The launcher `bin/eduba`, with `bin/eduba.cmd` for a download on Windows. In a download it opens the UI in the browser, see [`EDUBA_BROWSER`](environment-variables.md#eduba_browser).
@@ -120,9 +121,11 @@ The field above the list finds files on every node that is listed, see [below](#
 The page asks the node about copies and folders only for the entries it shows, so "Check now" counts the copies of those. It also has the node check them again, `ipfs pin ondemand check`, so that the count stays after the page is loaded anew.
 
 A click on the name of a file opens it through the gateway of this node. A click on a folder shows what it holds.
-Every entry has two icons that copy: a file and a folder, what is in a folder, and the entries of another node.
+Every entry starts with the same three icons: a file and a folder, what is in a folder, and the entries of another node.
+The pencil gives it [metadata](#metadata), such as a title, and is bright once it has some.
 The fingerprint copies its CID, and shows it while the pointer rests on it.
 "Copy link" gives a link through the public gateway in [`Eduba.ShareGateway`](config.md#edubasharegateway), which opens in any browser. Without a gateway it is an `ipfs://` link.
+On a narrow screen these two are in the dialog of the pencil.
 The link to an entry inside a folder leads through that folder and ends with the name of the entry. Any other link carries no file name, so the UI asks for one when a file is added by its link.
 
 Next to the name of a file is the name of the node it came from, which for a file that was added here is this node. A click on it copies the peer ID of that node.
@@ -162,9 +165,26 @@ An index holds up to 100,000 files and 8 MB before it is compressed. The files b
 $ ipfs config --json Eduba.Search false
 ```
 
+### Metadata
+
+The pencil of an entry, or `ipfs eduba metadata set`, describes a file or folder, also one that only other nodes have. After an upload the UI opens the same dialog for every new entry. All fields are optional:
+
+- **Title:** this node shows it in place of the name. The content, the CID and the name stay as they are.
+- **Keywords:** up to 30 words to find it by.
+- **Source:** where it comes from. A link or a DOI can be clicked by others.
+- **License:** what others may do with it, which a search shows. The UI offers those that let others keep and share a copy, and takes any other as text.
+
+A visible node publishes its metadata in its index, where everyone can read it. Other nodes find the entry by it, and the dialog of the pencil shows what each node said.
+A search shows the title and license that a node gave a file only if that node has the file, so nobody renames the files of others.
+
+It takes the place of what an [AI](#keywords-from-an-ai) said about a file. What is still missing when the AI describes the file comes from the AI, and what is cleared after that stays cleared. "Remove yours" goes back to everything the AI said.
+Removing a file in the UI removes its metadata too, but not that of the files inside a folder. `ipfs eduba metadata ls` lists all of it, and `ipfs eduba metadata rm` removes it.
+With [`Eduba.Search`](config.md#edubasearch) set to `false` it stays on this node.
+
 ### Keywords from an AI
 
 A name like `106590.pdf` says little. With a key for the Gemini API, a node has an AI give its files a title and keywords, and publishes them in its index. Other nodes need no key to search them.
+If a file states where it comes from or what license it is under, the AI adds that as well. The source is the DOI of the file, or without one its link, journal, publisher or website. An AI can be wrong, and the pencil corrects it.
 The star in the search field takes the key and shows how far the node is. The commands are `ipfs eduba ai set`, `ipfs eduba ai show` and `ipfs eduba ai rm`. A free key comes from [AI Studio](https://aistudio.google.com/api-keys).
 
 > [!IMPORTANT]
@@ -177,7 +197,7 @@ There are exceptions:
 - Files over 20 MB are not sent. Of a text the first 100 KB are.
 - In a folder with an `index.html` only the HTML pages are sent.
 
-A file that is not sent, or that the AI cannot read, is found by its name. Every file is sent once, and again only if the model it was sent to could not read it and [`Eduba.AI.Model`](config.md#edubaaimodel) names another one.
+A file that is not sent, or that the AI cannot read, is found by its name. Every file is sent once. It is sent again only if the model could not read it and [`Eduba.AI.Model`](config.md#edubaaimodel) names another one, or if a newer version of Eduba asks the AI for more.
 Up to 10 files share a request, and there is at most one request every 10 seconds. When the free quota is used up, the node waits and tries again after an hour at the latest.
 New keywords are published once all files are done, and every hour until then.
 

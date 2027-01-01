@@ -63,7 +63,7 @@ header .wrap > div { margin-right: auto; }
 
 /* controls */
 
-button, input {
+button, input, select, textarea {
   font: inherit;
   color: inherit;
   border: 1px solid var(--rule);
@@ -253,11 +253,18 @@ body.dropping #drop { border-color: var(--gold); color: var(--ink); }
 #ask, .naming { width: 420px; }
 #ask form, .naming form { padding: 20px; }
 #question { margin-bottom: 18px; white-space: pre-line; }
-.naming form { display: grid; gap: 8px; }
-.naming input { background: var(--night); }
+.naming form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.naming input, .naming select, .naming textarea { background: var(--night); }
+.naming textarea { resize: vertical; }
 .naming a { color: var(--link); }
+.naming .risky { margin-right: auto; }
 #ai-status.failed { color: var(--lost); }
-#ai-remove { margin-right: auto; }
+#metadata { overflow-wrap: anywhere; }
+#metadata-name, #metadata-others b { color: var(--ink); font-weight: 600; }
+#metadata-cid { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; color: var(--dim); font: 12px var(--mono); }
+#metadata-cid span { overflow: hidden; text-overflow: ellipsis; }
+#metadata-others { max-height: 30vh; margin: 0; padding: 0; overflow-y: auto; list-style: none; color: var(--dim); }
+#metadata-others li { margin-top: 6px; }
 .choices { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .naming .choices { flex-direction: row-reverse; justify-content: flex-start; margin-top: 10px; }
 .risky { border-color: var(--lost); color: var(--lost); }
@@ -290,4 +297,7 @@ body.dropping #drop { border-color: var(--gold); color: var(--ink); }
   .offered .note { grid-area: 2 / 1; padding-top: 0; padding-left: 46px; }
   .offered .actions { grid-area: 1 / 2 / span 2; }
   #results .offered .note { padding-left: 23px; white-space: normal; overflow-wrap: anywhere; }
+
+  /* the dialog that the pencil opens has these two as well */
+  .actions [data-key="cid"], .actions [data-key="link"] { display: none; }
 }

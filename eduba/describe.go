@@ -40,6 +40,10 @@ const (
 	// maxRefusals is how many files of one kind the AI refuses before the
 	// others of that kind are not sent, if it has never described one.
 	maxRefusals = 3
+
+	// answerVersion goes up when the AI is asked for more about a file. Every
+	// file with an older answer is then sent once more.
+	answerVersion = 1
 )
 
 var (
@@ -90,7 +94,7 @@ type AIStatus struct {
 	Active    bool   // whether files are sent
 	Endpoint  string // where they are sent
 	Files     int    // the files this node added
-	Described int    // those that have a title or keywords
+	Described int    // those that the AI described for this version
 	NameOnly  int    // those that are found by their name alone
 	Problem   string `json:",omitempty"` // why no files are sent right now
 }
@@ -127,16 +131,27 @@ func ReadAIStatus(ctx context.Context, ds datastore.Datastore, settings config.E
 type outcome struct {
 	Description
 	Refused string `json:",omitempty"`
+	Version int    `json:",omitempty"`
+}
+
+// answered is false for an older answer, which is used until there is a new one.
+func (o outcome) answered() bool {
+	return !o.empty() && o.Version == answerVersion
 }
 
 func outcomes(ctx context.Context, ds datastore.Datastore) (map[cid.Cid]outcome, error) {
-	results, err := ds.Query(ctx, query.Query{Prefix: describedKey.String()})
+	return children[outcome](ctx, ds, describedKey)
+}
+
+// children returns the values under key, each of which is stored for a CID.
+func children[T any](ctx context.Context, ds datastore.Datastore, key datastore.Key) (map[cid.Cid]T, error) {
+	results, err := ds.Query(ctx, query.Query{Prefix: key.String()})
 	if err != nil {
 		return nil, err
 	}
 	defer results.Close()
 
-	known := make(map[cid.Cid]outcome)
+	found := make(map[cid.Cid]T)
 	for result := range results.Next() {
 		if result.Error != nil {
 			return nil, result.Error
@@ -145,17 +160,17 @@ func outcomes(ctx context.Context, ds datastore.Datastore) (map[cid.Cid]outcome,
 		if err != nil {
 			return nil, err
 		}
-		var out outcome
-		if err := json.Unmarshal(result.Value, &out); err != nil {
+		var value T
+		if err := json.Unmarshal(result.Value, &value); err != nil {
 			return nil, err
 		}
-		known[c] = out
+		found[c] = value
 	}
-	return known, nil
+	return found, nil
 }
 
-// describer asks an AI for the title and keywords of the files of this node,
-// one request per run. Every file is sent once.
+// describer has an AI describe the files of this node, one request per run.
+// Every file is sent once per answerVersion.
 type describer struct {
 	own      *inventory
 	ds       datastore.Datastore
@@ -319,7 +334,10 @@ func (d *describer) settle(ctx context.Context, batch []sentFile, answers []Desc
 }
 
 func (d *describer) keep(ctx context.Context, c cid.Cid, said Description) error {
-	out := outcome{Description: said}
+	if said.empty() {
+		said = d.known[c].Description // from an older answer
+	}
+	out := outcome{Description: said, Version: answerVersion}
 	if said.empty() {
 		out.Refused = d.setup.model
 	}
@@ -331,14 +349,14 @@ func (d *describer) keep(ctx context.Context, c cid.Cid, said Description) error
 // and the assets of a website are never sent.
 func (d *describer) pending(file ownFile) bool {
 	out := d.known[file.cid]
-	return file.size > 0 && !file.asset && out.empty() && out.Refused != d.setup.model
+	return file.size > 0 && !file.asset && !out.answered() && out.Refused != d.setup.model
 }
 
 // report stores the status for those who ask.
 func (d *describer) report(ctx context.Context, own []ownFile) error {
 	status := AIStatus{Files: len(own), Problem: d.problem}
 	for _, file := range own {
-		if !d.known[file.cid].empty() {
+		if d.known[file.cid].answered() {
 			status.Described++
 		} else if !d.pending(file) {
 			status.NameOnly++
