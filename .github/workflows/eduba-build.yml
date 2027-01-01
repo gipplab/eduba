@@ -101,8 +101,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: eduba-${{ github.run_number }}
           GUIDE: ${{ github.server_url }}/${{ github.repository }}#install
+          NEWS: ${{ github.server_url }}/${{ github.repository }}/blob/master/docs/changelogs/eduba.md
         run: |
           gh release create "$TAG" eduba-* \
             --target "${{ github.sha }}" \
             --title "Eduba build ${{ github.run_number }}" \
-            --notes "Built from ${{ github.sha }}. [How to install and start it]($GUIDE)."
+            --notes "[What is new]($NEWS). [How to install and start it]($GUIDE). Built from ${{ github.sha }}."

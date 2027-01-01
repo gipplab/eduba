@@ -11,9 +11,6 @@ This release was brought to you by the [Shipyard](https://ipshipyard.com/) team.
 - [Overview](#overview)
 - [🔦 Highlights](#-highlights)
   - [Experimental on-demand pinning](#experimental-on-demand-pinning)
-  - [Search for files on Eduba nodes](#search-for-files-on-eduba-nodes)
-  - [Eduba nodes show how many files they have](#eduba-nodes-show-how-many-files-they-have)
-  - [Eduba nodes that are offline stay listed](#eduba-nodes-that-are-offline-stay-listed)
 - [📝 Changelog](#-changelog)
 - [👨‍👩‍👧‍👦 Contributors](#-contributors)
 
@@ -77,30 +74,6 @@ Configuration at [`OnDemandPinning`](https://github.com/ipfs/kubo/blob/master/do
 
 See [experimental features](https://github.com/ipfs/kubo/blob/master/docs/experimental-features.md#on-demand-pinning)
 for full documentation.
-
-#### Search for files on Eduba nodes
-
-A visible Eduba node now publishes an index of the single files it added, also those inside folders. The field in the UI and `ipfs eduba index` find them by name on every node that is listed. [`Eduba.Search`](https://github.com/gipplab/eduba/blob/master/docs/config.md#edubasearch) is on by default and switches the index off:
-
-```console
-$ ipfs config --json Eduba.Search false
-```
-
-`ipfs eduba metadata set`, or the pencil in the UI, gives a file or folder a title, keywords, a source and a license. The UI also asks for them after an upload. They are part of the index, so the same switch keeps them on the node.
-
-With a key for the Gemini API, `ipfs eduba ai set` has an AI add titles and keywords to the index, and the source and license if a file states them. The files of the node are then sent to Google. Files that were described before the AI was asked for a source and license are sent once more. This is off without a key, and `ipfs eduba ai rm` switches it off again. See [Search](https://github.com/gipplab/eduba/blob/master/docs/eduba.md#search).
-
-#### Eduba nodes show how many files they have
-
-A visible node now also publishes how many files each entry of its list is. The UI and `ipfs eduba show` show that, where a folder used to count as one CID.
-
-#### Eduba nodes that are offline stay listed
-
-An Eduba node remembers the other nodes it has seen. Its UI lists one that is offline with its files and when it was seen, also after a restart, and `ipfs eduba peer seen` shows all of them. This stays on the node and is never published. [`Eduba.RememberNodes`](https://github.com/gipplab/eduba/blob/master/docs/config.md#edubaremembernodes) is on by default and switches it off:
-
-```console
-$ ipfs config --json Eduba.RememberNodes false
-```
 
 ### 📝 Changelog
 

@@ -1,0 +1,40 @@
+# Eduba changelog
+
+What is new for those who run an Eduba node, the newest build first. The builds are on the [releases page](https://github.com/gipplab/eduba/releases). What comes from Kubo is in [its own changelogs](../../CHANGELOG.md).
+
+## [Build 11](https://github.com/gipplab/eduba/releases/tag/eduba-11), 2027-01-01
+
+### Search across nodes
+
+The search field finds files by name on every node that is listed, also those inside folders. For that, a visible node publishes an index of the single files it added. See [Search](../eduba.md#search). [`Eduba.Search`](../config.md#edubasearch) is on by default and switches the index off:
+
+```console
+$ ipfs config --json Eduba.Search false
+```
+
+### Metadata
+
+The pencil gives a file or folder a title, keywords, a source and a license, and the UI asks for them after an upload. `ipfs eduba metadata` does the same. They are part of the index, so `Eduba.Search` keeps them on the node as well. See [Metadata](../eduba.md#metadata).
+
+### Keywords from an AI
+
+With a key for the Gemini API, an AI gives the files of a node a title and keywords, and the source and license if a file states them. The files are then sent to Google. This is off until the star in the search field or `ipfs eduba ai set` stores a key, and `ipfs eduba ai rm` switches it off again. See [Keywords from an AI](../eduba.md#keywords-from-an-ai).
+
+### Other nodes
+
+- A node that is offline stays listed with its files and when it was last seen, also after a restart. This stays on your node. [`Eduba.RememberNodes`](../config.md#edubaremembernodes) is on by default and switches it off:
+
+  ```console
+  $ ipfs config --json Eduba.RememberNodes false
+  ```
+
+- The list shows how many files a node has. Before, it counted a folder as one CID. A visible node publishes these numbers with its list.
+
+### Look
+
+- A copy on another node is gold, one that is still needed is a white outline, and one that the node does not know about has a question mark.
+- The page fits small screens.
+
+## Build 9 and before
+
+See the [history](https://github.com/gipplab/eduba/commits/eduba-9).
