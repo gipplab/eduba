@@ -1,21 +1,25 @@
 package eduba
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ipfs/boxo/ipld/merkledag"
 	"github.com/ipfs/boxo/ipns"
 	"github.com/ipfs/boxo/path"
 	"github.com/ipfs/boxo/routing/offline"
+	"github.com/ipfs/go-cid"
 	"github.com/ipfs/go-datastore"
 	dssync "github.com/ipfs/go-datastore/sync"
 	coreiface "github.com/ipfs/kubo/core/coreiface"
 	"github.com/ipfs/kubo/ondemandpin"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/routing"
 	"github.com/libp2p/go-libp2p/core/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -133,4 +137,69 @@ func TestResolve(t *testing.T) {
 		assert.Equal(t, target.String(), p.String())
 		assert.WithinDuration(t, tt.renewed, renewed, time.Minute)
 	}
+}
+
+// owner has the key of a name.
+type owner struct {
+	key      crypto.PrivKey
+	name     ipns.Name
+	sequence uint64
+}
+
+func newOwner(t *testing.T) *owner {
+	t.Helper()
+	key, _, err := crypto.GenerateEd25519Key(nil)
+	require.NoError(t, err)
+	id, err := peer.IDFromPrivateKey(key)
+	require.NoError(t, err)
+	return &owner{key: key, name: ipns.NameFromPeer(id)}
+}
+
+// sign returns the next record of the name.
+func (o *owner) sign(t *testing.T, target cid.Cid) []byte {
+	t.Helper()
+	o.sequence++
+	record, err := ipns.NewRecord(o.key, path.FromCid(target), o.sequence, time.Now().Add(time.Hour), time.Minute)
+	require.NoError(t, err)
+	data, err := ipns.MarshalRecord(record)
+	require.NoError(t, err)
+	return data
+}
+
+// unsorted is a router that finds the records of several sources.
+type unsorted struct {
+	routing.ValueStore
+	records [][]byte
+	endless bool // it goes on searching, without success
+}
+
+func (u unsorted) SearchValue(context.Context, string, ...routing.Option) (<-chan []byte, error) {
+	found := make(chan []byte, len(u.records))
+	for _, record := range u.records {
+		found <- record
+	}
+	if !u.endless {
+		close(found)
+	}
+	return found, nil
+}
+
+func TestLookUp(t *testing.T) {
+	o := newOwner(t)
+	first, second := o.sign(t, MarkerCid), o.sign(t, MarkerCid)
+	for _, records := range [][][]byte{{first, second}, {second, first}, {second}} {
+		found, err := lookUp(t.Context(), unsorted{records: records}, o.name)
+		require.NoError(t, err)
+		assert.Equal(t, second, found)
+	}
+	_, err := lookUp(t.Context(), unsorted{}, o.name)
+	assert.ErrorIs(t, err, coreiface.ErrResolveFailed)
+
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		found, err := lookUp(t.Context(), unsorted{records: [][]byte{first, second}, endless: true}, o.name)
+		require.NoError(t, err)
+		assert.Equal(t, second, found)
+		assert.Equal(t, compareTime, time.Since(start))
+	})
 }

@@ -43,6 +43,13 @@ const (
 	// with every change and, while it runs, every 4 hours.
 	nameLifetime = ipns.DefaultRecordLifetime
 
+	// A lookup compares this many records of a name, since some nodes of the DHT have
+	// an old one. Kubo asks for 16, but there are often fewer. It waits no longer for
+	// them than compareTime once it has one, as a node that can open few connections
+	// does not get them for minutes.
+	comparedRecords = 8
+	compareTime     = 10 * time.Second
+
 	// maxAliasLength is counted in characters.
 	maxAliasLength = 64
 
@@ -133,24 +140,45 @@ func fetchState(ctx context.Context, api coreiface.CoreAPI, router routing.Value
 	return state, nil
 }
 
-// resolve returns what name points at and when it was renewed. The name API does
-// not tell the latter, and may answer from its cache. Like that API this compares
-// only a few records, since finding all of them takes seconds.
-func resolve(ctx context.Context, router routing.ValueStore, name ipns.Name) (path.Path, time.Time, error) {
+// lookUp returns the newest record of name among the first that are found.
+func lookUp(ctx context.Context, router routing.ValueStore, name ipns.Name) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, namesys.DefaultResolverDhtTimeout)
 	defer cancel()
-	found, err := router.SearchValue(ctx, string(name.RoutingKey()), dht.Quorum(namesys.DefaultResolverDhtRecordCount))
+	key := string(name.RoutingKey())
+	found, err := router.SearchValue(ctx, key, dht.Quorum(comparedRecords))
+	if err != nil {
+		return nil, err
+	}
+	record, searching := <-found
+	if !searching {
+		return nil, coreiface.ErrResolveFailed
+	}
+	records := [][]byte{record}
+	timeUp := time.After(compareTime)
+	for searching {
+		select {
+		case record, searching = <-found:
+			if searching {
+				records = append(records, record)
+			}
+		case <-timeUp:
+			searching = false
+		}
+	}
+	newest, err := ipns.Validator{}.Select(key, records)
+	if err != nil {
+		return nil, err
+	}
+	return records[newest], nil
+}
+
+// resolve returns what name points at and when it was renewed. The name API does
+// not tell the latter, and may answer from its cache.
+func resolve(ctx context.Context, router routing.ValueStore, name ipns.Name) (path.Path, time.Time, error) {
+	newest, err := lookUp(ctx, router, name)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	var newest []byte
-	for record := range found {
-		newest = record
-	}
-	if newest == nil {
-		return nil, time.Time{}, coreiface.ErrResolveFailed
-	}
-
 	record, err := ipns.UnmarshalRecord(newest)
 	if err != nil {
 		return nil, time.Time{}, err

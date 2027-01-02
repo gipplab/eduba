@@ -356,7 +356,7 @@ func (c *Collaborators) Index(ctx context.Context, id peer.ID, cached bool) (Ind
 func (c *Collaborators) publishedIndex(ctx context.Context, id peer.ID, cached bool) (cid.Cid, error) {
 	node, err := c.recall(ctx, id)
 	if err != nil || !cached || time.Since(node.Asked) > followInterval {
-		node.State, err = fetchState(ctx, c.api, c.router, id)
+		node.State, err = c.ask(ctx, id)
 	}
 	return node.State.Index, err
 }

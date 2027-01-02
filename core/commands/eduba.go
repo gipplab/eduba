@@ -19,6 +19,8 @@ import (
 	"github.com/ipfs/kubo/core/commands/cmdutils"
 	"github.com/ipfs/kubo/eduba"
 	irouting "github.com/ipfs/kubo/routing"
+	ddht "github.com/libp2p/go-libp2p-kad-dht/dual"
+	routinghelpers "github.com/libp2p/go-libp2p-routing-helpers"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/routing"
 )
@@ -656,12 +658,32 @@ the reason if no files are sent right now. It does not show the key.
 	},
 }
 
+// EdubaRouter is where Eduba looks up names.
+func EdubaRouter(n *core.IpfsNode) routing.ValueStore {
+	if n.DHT == nil {
+		return n.Routing
+	}
+	return edubaDHT{n.DHT}
+}
+
+// edubaDHT looks up a name in both parts of the DHT, and returns the records of each
+// in turn. The DHT itself ends with the part that is done first. That is the one for
+// the local network, often with nothing but an old record that this node stored.
+type edubaDHT struct{ *ddht.DHT }
+
+func (d edubaDHT) SearchValue(ctx context.Context, key string, opts ...routing.Option) (<-chan []byte, error) {
+	return routinghelpers.NewComposableParallel([]*routinghelpers.ParallelRouter{
+		{Router: d.WAN, IgnoreError: true},
+		{Router: d.LAN, IgnoreError: true},
+	}).SearchValue(ctx, key, opts...)
+}
+
 // edubaRouter asks no other node for a name if the command runs with --offline.
 func edubaRouter(req *cmds.Request, n *core.IpfsNode) routing.ValueStore {
 	if offline, _ := req.Options[OfflineOption].(bool); offline {
 		return offlineroute.NewOfflineRouter(irouting.DHTValueDatastore(n.Repo.Datastore()), n.RecordValidator)
 	}
-	return n.Routing
+	return EdubaRouter(n)
 }
 
 func edubaCollaborators(req *cmds.Request, env cmds.Environment) (*eduba.Collaborators, error) {

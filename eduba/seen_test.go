@@ -76,6 +76,27 @@ func TestSeen(t *testing.T) {
 	assert.Empty(t, seen())
 }
 
+// A lookup can come back with an old record, above all without a connection.
+func TestSeenIsNewer(t *testing.T) {
+	m, library := newMirrorTest(t), newOwner(t)
+	id := library.name.Peer()
+	shown := func(list string) State {
+		t.Helper()
+		target := m.file(`{"Version":1,"Name":"` + list + `","Files":[{"Cid":{"/":"` + missingCid + `"}}]}`)
+		require.NoError(t, m.router.PutValue(t.Context(), string(library.name.RoutingKey()), library.sign(t, target)))
+		state, err := m.Show(t.Context(), id)
+		require.NoError(t, err)
+		return state
+	}
+	assert.Equal(t, "first", shown("first").Name)
+	last := shown("second")
+	assert.Equal(t, "second", last.Name)
+
+	last.Renewed = time.Now().UTC()
+	require.NoError(t, m.see(t.Context(), id, last))
+	assert.Equal(t, last, shown("third"))
+}
+
 func TestSeenIsOff(t *testing.T) {
 	ctx := t.Context()
 	var settings config.Eduba

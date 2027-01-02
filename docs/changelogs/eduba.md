@@ -10,6 +10,7 @@ What is new for those who run an Eduba node, the newest build first. The builds 
 - A node looks for copies less often while nothing changes: after 20 minutes at first, then after longer and longer waits of up to 2 hours. Every lookup contacts dozens of other nodes, which a home router feels. [`OnDemandPinning.CheckInterval`](../config.md#ondemandpinningcheckinterval) sets the pace, and "Check now" still looks at once.
 - The UI uses what this node has read from others in the last minutes, and no longer asks all of them again for every page and every search. One that was slow to answer could hold up a search for 20 seconds.
 - A search for other nodes in the UI finds up to 200 of them instead of 20.
+- The lists of other nodes, and so the graph and the search, are up to date. A node often took the copy of a list that it had stored before, up to 2 days old, although it would have found the new one a moment later.
 - "All of yours" next to another node now means that it has all of your files in full. Before, it was enough that the node lists them.
 
 ## [Build 11](https://github.com/gipplab/eduba/releases/tag/eduba-11), 2027-01-01

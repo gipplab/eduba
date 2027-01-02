@@ -37,7 +37,7 @@ type sighting struct {
 // Show returns what id publishes and remembers it. It also mirrors the index, if
 // this node has files from id.
 func (c *Collaborators) Show(ctx context.Context, id peer.ID) (State, error) {
-	state, err := fetchState(ctx, c.api, c.router, id)
+	state, err := c.ask(ctx, id)
 	if err != nil {
 		return State{}, errors.Join(err, c.missed(context.WithoutCancel(ctx), id))
 	}
@@ -46,6 +46,20 @@ func (c *Collaborators) Show(ctx context.Context, id peer.ID) (State, error) {
 	}
 	c.mirrorIndex(ctx, id, state)
 	return state, nil
+}
+
+// ask returns what id publishes. Without a connection that can be an old record of
+// this node, and then what it remembers is newer.
+func (c *Collaborators) ask(ctx context.Context, id peer.ID) (State, error) {
+	state, err := fetchState(ctx, c.api, c.router, id)
+	if err != nil {
+		return State{}, err
+	}
+	last, err := c.recall(ctx, id)
+	if err == nil && !last.Asked.IsZero() && last.State.Renewed.After(state.Renewed) {
+		state = last.State
+	}
+	return state, err
 }
 
 // lastState returns what id published when this node last saw it, or what it
