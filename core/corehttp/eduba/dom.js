@@ -115,6 +115,14 @@ export function openDialog (dialog) {
   return new Promise((resolve) => { dialog.onclose = () => resolve(dialog.returnValue) })
 }
 
+// Has a click next to a dialog, which lands on the dialog itself, dismiss it. One
+// that only ends there has selected text.
+export function dismissOutside (dialog) {
+  let outside = false
+  dialog.onpointerdown = (e) => { outside = e.target === dialog }
+  dialog.onclick = (e) => { if (outside && e.target === dialog) dialog.close() }
+}
+
 // Asks in a dialog. A choice is a value, a label and whether it is hard to undo.
 // Resolves with the chosen value, which is empty when the dialog is dismissed.
 export function ask (question, choices) {

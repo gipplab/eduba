@@ -1,5 +1,5 @@
 import { api, limit, send, stream, upload } from './api.js'
-import { $, el, icon, action, copier, copy, copyOnClick, redraw, dialogsClosed, openDialog, ask, askName } from './dom.js'
+import { $, el, icon, action, copier, copy, copyOnClick, redraw, dialogsClosed, dismissOutside, openDialog, ask, askName } from './dom.js'
 import { bonds, drawGraph } from './graph.js'
 import { gatewayURL, isCollection, parseLink, shareLink } from './links.js'
 import { changedMetadata, fillMetadata, remark } from './metadata.js'
@@ -1479,8 +1479,8 @@ $('choose-folder').prepend(icon('folder'))
 $('add-link').prepend(icon('link'))
 
 $('add').onclick = () => adding.showModal()
-// a click on the backdrop lands on the dialog itself
-adding.onclick = (e) => { if (e.target === adding) adding.close() }
+dismissOutside(adding)
+dismissOutside($('metadata'))
 
 $('choose').onclick = () => {
   adding.close()
