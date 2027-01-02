@@ -62,6 +62,7 @@ func TestEdubaSearch(t *testing.T) {
 
 		shown := second.IPFS("eduba", "show", id).Stdout.String()
 		assert.Contains(t, shown, folder+`  name="Papers"  files=2`)
+		assert.Equal(t, own, index(second, "--cached", id))
 		assert.NotContains(t, shown, "106590.txt")
 
 		first.IPFS("pin", "ondemand", "rm", folder)

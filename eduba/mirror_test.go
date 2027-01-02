@@ -146,7 +146,7 @@ func TestTake(t *testing.T) {
 	})
 
 	t.Run("the index stays while the node is out of reach", func(t *testing.T) {
-		read, err := ReadIndex(t.Context(), m.api, m.router, m.ds, source)
+		read, err := m.Index(t.Context(), source, false)
 		require.NoError(t, err)
 		assert.Equal(t, index, read)
 	})
@@ -160,6 +160,39 @@ func TestTake(t *testing.T) {
 		m.take(unknown, other)
 		assert.Equal(t, "a name", m.names()[other])
 	})
+}
+
+// The node that publishes the index cannot be asked here.
+func TestCachedIndex(t *testing.T) {
+	m, source := newMirrorTest(t), test.RandPeerIDFatal(t)
+	file := m.file("a file")
+	publish := func(title string) {
+		index := Index{Files: []IndexedFile{{Cid: file, Path: "a.txt", Description: Description{Title: title}}}}
+		m.publishes(source, index, File{Cid: file, Name: "a.txt"})
+	}
+	title := func(cached bool) string {
+		t.Helper()
+		index, err := m.Index(t.Context(), source, cached)
+		require.NoError(t, err)
+		return index.Files[0].Title
+	}
+
+	publish("first")
+	assert.Equal(t, "first", title(true))
+	_, err := m.Index(t.Context(), source, false)
+	require.Error(t, err)
+	m.take(source, file)
+	assert.Equal(t, "first", title(false), "this node mirrors it by now")
+
+	m.settings.Search = config.False // and no longer does
+	publish("second")
+	assert.Equal(t, "second", title(true))
+	var stored sighting
+	key := seenKey.ChildString(source.String())
+	require.NoError(t, getJSON(t.Context(), m.ds, key, &stored))
+	stored.Asked = stored.Asked.Add(-2 * followInterval)
+	require.NoError(t, putJSON(t.Context(), m.ds, key, stored))
+	assert.Equal(t, "first", title(true), "that was too long ago")
 }
 
 // A node has a say only about what was taken from it.

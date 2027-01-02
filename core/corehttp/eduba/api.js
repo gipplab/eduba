@@ -19,8 +19,8 @@ export async function send (cmd, text) {
 }
 
 // Hands over the values of a slow response one by one, as they arrive.
-export async function stream (cmd, onValue) {
-  const res = await request(cmd)
+export async function stream (cmd, params, onValue) {
+  const res = await request(cmd, params)
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
   let rest = ''
   for (;;) {

@@ -11,9 +11,12 @@ const SIZES = [10, 20, 50, 100] // entries a list can show at a time, the first 
 const SIZE_KEY = 'per-page' // where the browser keeps that choice
 const TAIL = 6 // characters of an ID that are enough to tell it from others
 const INDEX_TTL = 2 * 60 * 1000
+const ASK_TTL = 6 * 60 * 1000 // the node asks its collaborators every 5 minutes
+const SEARCH_KEY = 'searched' // where the browser keeps when a page last searched for nodes
 const AWAY_AFTER = 5 * 60 * 60 * 1000 // a node that runs renews its name every 4 hours
 const NAME_TTL = 48 * 60 * 60 * 1000 // how long a name is valid without that
 const MOST = 100 // nodes in the graph, which is slow and hard to read with more
+const SOUGHT = 200 // nodes that a search ends with
 const GOOGLE = 'generativelanguage.googleapis.com'
 const OWN = 'own' // names the list of the own files, as a peer ID or a path names another
 const RESULTS = 'results' // names the list of what the search finds beyond them
@@ -26,7 +29,7 @@ const opened = new Set() // places of the folders and nodes that are expanded
 const listings = new Map() // path -> entries, or the error from reading them
 const indexes = new Map() // OWN or a peer ID -> the single files and the metadata of that node, as readIndex left them
 const shown = new Map() // list -> how many of its entries are drawn, once "Show more" added some
-const nodes = new Map() // peer ID -> what that node publishes: its Name, Files and Index, and when it was SeenAt
+const nodes = new Map() // peer ID -> what that node publishes: its Name, Files and Index, when it was SeenAt and AskedAt
 let peers = new Set() // peer IDs of the nodes that were added and not forgotten
 let collaborators = new Set() // peer IDs of the nodes this one collaborates with
 let trusted = new Set() // peer IDs of the collaborators whose taken files are replicated too
@@ -704,7 +707,7 @@ async function readIndex (id) {
   const index = { cid: nodes.get(id)?.Index, files: last?.files ?? [], metadata: last?.metadata ?? new Map(), read: false }
   try {
     // of a node that is gone there is only what this one mirrored
-    const [answer] = await api('eduba/index', id === OWN ? {} : { arg: id, timeout: '20s', offline: gone(id) })
+    const [answer] = await api('eduba/index', id === OWN ? {} : { arg: id, timeout: '20s', cached: true, offline: gone(id) })
     index.files = answer.Files.map(fromIndex)
     index.metadata = new Map(Object.entries(answer.Metadata ?? {}))
     index.read = true
@@ -1194,7 +1197,7 @@ async function refresh () {
 
 async function readNode (id, timeout) {
   const [state] = await api('eduba/show', { arg: id, timeout })
-  nodes.set(id, state)
+  nodes.set(id, { ...state, AskedAt: new Date().toISOString() })
   entries = undefined
   draw()
 }
@@ -1212,10 +1215,17 @@ async function look (id) {
   reading.delete(id)
 }
 
+// Whether that is not worth asking for again.
+function lately (time) {
+  return Date.now() - new Date(time) < ASK_TTL
+}
+
+// Lists the other nodes and asks for those that neither the node nor another page
+// just asked for.
 async function findNodes () {
   try {
     const [added, seen, joined, further, left, waiting, [own]] = await Promise.all([
-      api('eduba/peer/ls'), nodes.size > 0 ? [] : api('eduba/peer/seen'), api('eduba/collab/ls'), api('eduba/trust/ls'),
+      api('eduba/peer/ls'), api('eduba/peer/seen'), api('eduba/collab/ls'), api('eduba/trust/ls'),
       api('eduba/block/ls'), api('eduba/unlisted'), api('eduba/invite/show')
     ])
     for (const { ID, ...state } of seen) nodes.set(ID, state)
@@ -1229,8 +1239,12 @@ async function findNodes () {
     showInvite()
     draw()
     // any other that is gone is read again once the search finds it, so that the rest does not wait
-    for (const id of new Set([...collaborators, ...peers, ...reachable()])) look(id)
-    await stream('eduba/nodes', ({ ID }) => { if (!nodes.has(ID) || gone(ID)) look(ID) })
+    for (const id of new Set([...collaborators, ...peers, ...reachable()])) {
+      if (!lately(nodes.get(id)?.AskedAt)) look(id)
+    }
+    if (lately(window.localStorage.getItem(SEARCH_KEY))) return
+    window.localStorage.setItem(SEARCH_KEY, new Date().toISOString())
+    await stream('eduba/nodes', { num: SOUGHT }, ({ ID }) => { if (!nodes.has(ID) || gone(ID)) look(ID) })
   } catch {
     // without a connection the list stays as it is
   }

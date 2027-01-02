@@ -8,6 +8,8 @@ What is new for those who run an Eduba node, the newest build first. The builds 
 - A file or folder that is taken from another node goes by its title there and brings its metadata along, also if a collaboration takes it. Your node mirrors the index of the other one for that, so titles, keywords and the search stay when that node is gone. `Eduba.Search` switches this off as well. `ipfs eduba take` does the same as "Add to your files".
 - The number of copies was often too low, so nodes fetched copies that were not needed. Now a provider that is reported twice no longer takes the place of another one, and one that a lookup misses still counts for 12 hours. A node gives up its own copy only for providers that the latest lookup found.
 - A node looks for copies less often while nothing changes: after 20 minutes at first, then after longer and longer waits of up to 2 hours. Every lookup contacts dozens of other nodes, which a home router feels. [`OnDemandPinning.CheckInterval`](../config.md#ondemandpinningcheckinterval) sets the pace, and "Check now" still looks at once.
+- The UI uses what this node has read from others in the last minutes, and no longer asks all of them again for every page and every search. One that was slow to answer could hold up a search for 20 seconds.
+- A search for other nodes in the UI finds up to 200 of them instead of 20.
 - "All of yours" next to another node now means that it has all of your files in full. Before, it was enough that the node lists them.
 
 ## [Build 11](https://github.com/gipplab/eduba/releases/tag/eduba-11), 2027-01-01

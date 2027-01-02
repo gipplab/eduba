@@ -162,7 +162,7 @@ A file with a title goes by that, with its name next to it. Its keywords show wh
 
 A folder is one entry in the list of a node and says nothing about its files. A visible node therefore publishes an index of all single files it added itself. `ipfs eduba index` shows the index of this node, and `ipfs eduba index <peer ID>` that of another one.
 A search covers the nodes under "Other nodes" that were reached. Of a node without an index it finds only the entries of its list.
-A new file is found on other nodes after a few minutes, since they read what a node publishes every 5 minutes.
+A new file is found on other nodes after a few minutes. This node reads what its collaborators publish every 5 minutes, and what others publish about every 10 minutes while the UI is open.
 
 An index holds up to 100,000 files and 8 MB before it is compressed. The files beyond that are left out.
 [`Eduba.Search`](config.md#edubasearch) switches the index off:

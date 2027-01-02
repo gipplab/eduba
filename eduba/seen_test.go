@@ -59,6 +59,15 @@ func TestSeen(t *testing.T) {
 	see(second, `{"Version":1,"Files":[]}`, now)
 	assert.Len(t, seen(), 1, "a node that is no longer visible is not remembered")
 
+	assert.WithinDuration(t, now, seen()[0].Asked, time.Minute)
+	stored := sighting{Path: nodes[1].State.path.String()}
+	require.NoError(t, putJSON(ctx, c.ds, seenKey.ChildString(first.String()), stored))
+	require.Zero(t, seen()[0].Asked)
+	require.NoError(t, c.missed(ctx, first))
+	assert.WithinDuration(t, now, seen()[0].Asked, time.Minute, "asked, without an answer")
+	require.NoError(t, c.missed(ctx, test.RandPeerIDFatal(t)))
+	assert.Len(t, seen(), 1, "a node that never answered is not remembered")
+
 	gone := State{Name: "Library", Renewed: now, path: path.FromCid(cid.MustParse(missingCid))}
 	require.NoError(t, c.see(ctx, first, gone))
 	assert.Equal(t, State{Name: "Library", Renewed: now}, seen()[0].State, "the name stays without the list")

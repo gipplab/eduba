@@ -27,6 +27,7 @@ const (
 	edubaNumOptionName      = "num"
 	edubaPruneOptionName    = "prune"
 	edubaNameOptionName     = "name"
+	edubaCachedOptionName   = "cached"
 	edubaTitleOptionName    = "title"
 	edubaKeywordsOptionName = "keywords"
 	edubaSourceOptionName   = "source"
@@ -264,6 +265,9 @@ lists what this node mirrored, if it has files from there.
 	Arguments: []cmds.Argument{
 		cmds.StringArg("peer", false, false, "Peer ID of the node. Default: this node."),
 	},
+	Options: []cmds.Option{
+		cmds.BoolOption(edubaCachedOptionName, "Do not ask the node if that was done in the last 5 minutes."),
+	},
 	Type: EdubaIndexOutput{},
 	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
 		n, err := cmdenv.GetNode(env)
@@ -271,6 +275,10 @@ lists what this node mirrored, if it has files from there.
 			return err
 		}
 		api, err := cmdenv.GetApi(env, req)
+		if err != nil {
+			return err
+		}
+		collaborators, err := edubaCollaborators(req, env)
 		if err != nil {
 			return err
 		}
@@ -283,7 +291,8 @@ lists what this node mirrored, if it has files from there.
 			if id, err = edubaPeerArg(req); err != nil {
 				return err
 			}
-			index, err = eduba.ReadIndex(req.Context, api, edubaRouter(req, n), n.Repo.Datastore(), id)
+			cached, _ := req.Options[edubaCachedOptionName].(bool)
+			index, err = collaborators.Index(req.Context, id, cached)
 		}
 		if err != nil {
 			return err
@@ -791,6 +800,7 @@ var edubaPeerLsCmd = &cmds.Command{
 type EdubaSeenOutput struct {
 	ID string
 	EdubaShowOutput
+	AskedAt string // when this node last asked for that, with or without an answer
 }
 
 var edubaPeerSeenCmd = &cmds.Command{
@@ -814,7 +824,11 @@ is not listed.
 			return err
 		}
 		for _, node := range seen {
-			out := EdubaSeenOutput{ID: node.ID.String(), EdubaShowOutput: edubaShowOutput(node.State)}
+			out := EdubaSeenOutput{
+				ID:              node.ID.String(),
+				EdubaShowOutput: edubaShowOutput(node.State),
+				AskedAt:         node.Asked.Format(time.RFC3339),
+			}
 			if err := res.Emit(&out); err != nil {
 				return err
 			}

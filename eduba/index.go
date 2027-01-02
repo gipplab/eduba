@@ -22,7 +22,6 @@ import (
 	coreiface "github.com/ipfs/kubo/core/coreiface"
 	"github.com/ipfs/kubo/ondemandpin"
 	"github.com/libp2p/go-libp2p/core/peer"
-	"github.com/libp2p/go-libp2p/core/routing"
 )
 
 const (
@@ -324,30 +323,42 @@ func fetchIndex(ctx context.Context, api coreiface.CoreAPI, c cid.Cid) (Index, e
 	return decodeIndex(file)
 }
 
-// ReadIndex returns the index that the node id publishes, which is empty if it
-// publishes none. Of a node that is out of reach it is the one this node mirrors.
-func ReadIndex(ctx context.Context, api coreiface.CoreAPI, router routing.ValueStore, ds datastore.Datastore, id peer.ID) (Index, error) {
-	mirrored, err := ds.Has(ctx, mirrorDataKey.ChildString(id.String()))
+// Index returns the index that id publishes, which is empty if it publishes none. Of
+// a node that is out of reach it is the one this node mirrors. With cached, this
+// node does not ask id again if it did so a short while ago.
+func (c *Collaborators) Index(ctx context.Context, id peer.ID, cached bool) (Index, error) {
+	mirrored, err := storedCid(ctx, c.ds, mirroredKey.ChildString(id.String()))
 	if err != nil {
 		return Index{}, err
 	}
-	if !mirrored {
-		return publishedIndex(ctx, api, router, id)
+	if !mirrored.Defined() {
+		published, err := c.publishedIndex(ctx, id, cached)
+		if err != nil || !published.Defined() {
+			return Index{}, err
+		}
+		return fetchIndex(ctx, c.api, published)
 	}
+
 	limited, cancel := context.WithTimeout(ctx, indexTimeout)
 	defer cancel()
-	if index, err := publishedIndex(limited, api, router, id); err == nil {
-		return index, nil
+	switch published, err := c.publishedIndex(limited, id, cached); {
+	case err != nil || published == mirrored:
+	case !published.Defined():
+		return Index{}, nil
+	default:
+		if index, err := fetchIndex(limited, c.api, published); err == nil {
+			return index, nil
+		}
 	}
-	return readMirror(ctx, ds, id)
+	return readMirror(ctx, c.ds, id)
 }
 
-func publishedIndex(ctx context.Context, api coreiface.CoreAPI, router routing.ValueStore, id peer.ID) (Index, error) {
-	state, err := fetchState(ctx, api, router, id)
-	if err != nil || !state.Index.Defined() {
-		return Index{}, err
+func (c *Collaborators) publishedIndex(ctx context.Context, id peer.ID, cached bool) (cid.Cid, error) {
+	node, err := c.recall(ctx, id)
+	if err != nil || !cached || time.Since(node.Asked) > followInterval {
+		node.State, err = fetchState(ctx, c.api, c.router, id)
 	}
-	return fetchIndex(ctx, api, state.Index)
+	return node.State.Index, err
 }
 
 // OwnIndex returns the index of this node with the descriptions there are by
