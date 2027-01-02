@@ -1,6 +1,7 @@
 package eduba
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -119,4 +120,29 @@ func TestSeenIsOff(t *testing.T) {
 	assert.Empty(t, stored(), "what was remembered is deleted")
 	require.NoError(t, c.see(ctx, test.RandPeerIDFatal(t), node))
 	assert.Empty(t, stored())
+}
+
+// What a node publishes about its collaborators.
+func TestVisibleCollaborators(t *testing.T) {
+	m := newMirrorTest(t)
+	partner, trusted, hidden := test.RandPeerIDFatal(t), test.RandPeerIDFatal(t), test.RandPeerIDFatal(t)
+	collaborators, trust, err := m.visible(t.Context())
+	require.NoError(t, err)
+	assert.NotNil(t, collaborators, "an empty list tells that there are none")
+	assert.Empty(t, trust)
+
+	for id, keys := range map[peer.ID][]datastore.Key{
+		partner: {collaboratorsKey}, trusted: {collaboratorsKey, trustedKey}, hidden: {collaboratorsKey, trustedKey},
+	} {
+		for _, key := range keys {
+			require.NoError(t, m.ds.Put(t.Context(), key.ChildString(id.String()), nil))
+		}
+	}
+	m.publishes(partner, Index{})
+	m.publishes(trusted, Index{})
+	m.publishes(test.RandPeerIDFatal(t), Index{})
+	collaborators, trust, err = m.visible(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, slices.Sorted(slices.Values([]peer.ID{partner, trusted})), collaborators)
+	assert.Equal(t, []peer.ID{trusted}, trust)
 }

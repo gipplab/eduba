@@ -18,6 +18,10 @@ type Eduba struct {
 	// IPNS name and announces the node, so that other nodes can find it.
 	Visible Flag `json:",omitempty"`
 
+	// ShowCollaborators adds to that list whom this node collaborates with and
+	// whom it trusts, as far as those are visible themselves.
+	ShowCollaborators Flag `json:",omitempty"`
+
 	// Alias is the name that other nodes show for this node.
 	Alias string `json:",omitempty"`
 

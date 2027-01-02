@@ -175,6 +175,37 @@ func TestEdubaCollaboration(t *testing.T) {
 		}, time.Minute, time.Second)
 	}
 
+	t.Run("a visible node tells whom it collaborates with", func(t *testing.T) {
+		t.Parallel()
+		first, second, _ := start(t, nil)
+		firstID, secondID := first.PeerID().String(), second.PeerID().String()
+		follow(t, second, first, func(*assert.CollectT, string) {})
+		second.IPFS("eduba", "trust", "add", firstID)
+		tells := func(list string) {
+			t.Helper()
+			require.EventuallyWithT(t, func(ct *assert.CollectT) {
+				shown := first.RunIPFS("eduba", "show", secondID, "--enc=json").Stdout.String()
+				assert.Contains(ct, shown, `"Files":[{`)
+				if list == "" {
+					assert.NotContains(ct, shown, "Collaborators")
+				}
+				assert.Contains(ct, shown, list)
+			}, time.Minute, time.Second)
+		}
+		tells(`"Collaborators":["` + firstID + `"],"Trusted":["` + firstID + `"]`)
+		assert.Contains(t, first.IPFS("eduba", "show", secondID).Stdout.String(), "collaborator="+firstID+"  trusted\n")
+
+		second.IPFS("config", "--json", "Eduba.ShowCollaborators", "false")
+		tells("")
+		second.IPFS("config", "--json", "Eduba.ShowCollaborators", "true")
+		second.IPFS("config", "Eduba.DropDelay", "72h")
+		first.IPFS("config", "--json", "Eduba.Visible", "false")
+		follow(t, second, first, func(ct *assert.CollectT, _ string) {
+			assert.NotContains(ct, second.IPFS("eduba", "peer", "seen").Stdout.String(), firstID)
+		})
+		tells(`"Collaborators":[]`)
+	})
+
 	t.Run("the files of a collaborator are replicated, also later changes", func(t *testing.T) {
 		t.Parallel()
 		first, second, cid := start(t, nil)

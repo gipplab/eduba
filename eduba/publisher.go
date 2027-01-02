@@ -34,21 +34,22 @@ var publishedKey = datastore.NewKey("/eduba/published")
 
 // Publisher keeps what the node publishes in step with its registrations.
 type Publisher struct {
-	api      coreiface.CoreAPI
-	store    *ondemandpin.Store
-	ds       datastore.Datastore
-	settings func() config.Eduba
-	counter  *counter
+	api           coreiface.CoreAPI
+	store         *ondemandpin.Store
+	ds            datastore.Datastore
+	collaborators *Collaborators
+	settings      func() config.Eduba
+	counter       *counter
 }
 
 // NewPublisher returns a publisher that asks for the settings before every
 // run, so a changed setting applies without a restart.
-func NewPublisher(api coreiface.CoreAPI, store *ondemandpin.Store, ds datastore.Datastore, settings func() config.Eduba) (*Publisher, error) {
+func NewPublisher(api coreiface.CoreAPI, store *ondemandpin.Store, ds datastore.Datastore, collaborators *Collaborators, settings func() config.Eduba) (*Publisher, error) {
 	counter, err := newCounter(api)
 	if err != nil {
 		return nil, err
 	}
-	return &Publisher{api: api, store: store, ds: ds, settings: settings, counter: counter}, nil
+	return &Publisher{api: api, store: store, ds: ds, collaborators: collaborators, settings: settings, counter: counter}, nil
 }
 
 // Run publishes until ctx is done.
@@ -111,9 +112,9 @@ func (p *Publisher) sync(ctx context.Context) error {
 	return p.publish(ctx, data)
 }
 
-// state is what the node shows: its registrations and what its invites
-// derive for others to see while it is visible, and an empty list once it no
-// longer is.
+// state is what the node shows: its registrations, its collaborators and what
+// its invites derive for others to see while it is visible, and an empty list
+// once it no longer is.
 func (p *Publisher) state(ctx context.Context, settings config.Eduba, accepted []invite) (State, error) {
 	if !settings.Visible.WithDefault(false) {
 		return NewState("", nil), nil
@@ -133,6 +134,12 @@ func (p *Publisher) state(ctx context.Context, settings config.Eduba, accepted [
 	}
 	if state.Index, err = storedCid(ctx, p.ds, indexKey); err != nil {
 		return State{}, err
+	}
+	// a node that remembers no others cannot tell which of them are visible
+	if settings.ShowCollaborators.WithDefault(true) && settings.RememberNodes.WithDefault(true) {
+		if state.Collaborators, state.Trusted, err = p.collaborators.visible(ctx); err != nil {
+			return State{}, err
+		}
 	}
 
 	self, err := selfID(ctx, p.api)

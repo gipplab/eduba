@@ -679,13 +679,8 @@ function graph () {
   graphed = now
 
   const states = new Map([...listed].slice(0, MOST).map((id) => [id, nodes.get(id)?.Files ?? []]))
-  const links = [...states].flatMap(([id, entries]) => bonds(id, entries))
-  // this node knows whom it collaborates with, the rest it added file by file
-  const sources = files.filter((file) => file.From && !followedIn(file)).map((file) => file.From)
-  for (const id of new Set([...collaborators, ...sources])) {
-    const bond = trusted.has(id) ? 'trust' : ''
-    links.push({ from: self, to: id, bond: collaborators.has(id) ? bond : 'weak' })
-  }
+  const links = [...states.keys()].flatMap((id) => bonds(id, nodes.get(id)))
+  links.push(...bonds(self, { Files: files.filter((file) => !followedIn(file)), Collaborators: collaborators, Trusted: trusted }))
   states.set(self, files)
   for (const { to } of links) if (!states.has(to) && states.size < MOST) states.set(to, [])
 

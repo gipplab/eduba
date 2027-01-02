@@ -151,8 +151,8 @@ In the files of this node, a file taken from another node shows the name of that
 Removing a file that a collaborator lists blocks it, `ipfs eduba block add`.
 
 "Other nodes" shows them as a graph first, together with this node. A click on a node opens it in the list, where everything else described here is.
-The larger the part of their files that two nodes have in common, the closer they are. An arrow leads from a node to one that it collaborates with, and a thick one to one that it trusts. A dotted one means that it only took some files from there, which the graph assumes of another node if it is a single file or folder.
-A node does not publish whom it collaborates with. The graph tells it from where the files of a node came from, so a collaboration that brought no files yet shows only if it is one of this node.
+The larger the part of their files that two nodes have in common, the closer they are. An arrow leads from a node to one that it collaborates with, and a thick one to one that it trusts. A dotted one means that it only has some files from there.
+A visible node publishes whom it collaborates with, unless [`Eduba.ShowCollaborators`](config.md#edubashowcollaborators) is off. Of a node that does not, the graph guesses it from where its files came from: a single file or folder gets a dotted arrow, and a collaboration that brought no files does not show.
 The graph has up to 100 nodes, the list has all of them.
 
 ## Search
@@ -258,6 +258,7 @@ $ ipfs config --json OnDemandPinning.MakeRoom false
 An Eduba node is visible unless it is told otherwise.
 It publishes which files it replicates, and whoever has a CID can fetch the file from the nodes that hold it.
 Only add files to a visible node that everyone may read.
+It also publishes which other visible nodes it collaborates with and trusts, which [`Eduba.ShowCollaborators`](config.md#edubashowcollaborators) switches off.
 Switching it off is one command and needs no restart:
 
 ```console

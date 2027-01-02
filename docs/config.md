@@ -60,6 +60,7 @@ config file at runtime.
       - [`Discovery.MDNS.Interval`](#discoverymdnsinterval)
   - [`Eduba`](#eduba)
     - [`Eduba.Visible`](#edubavisible)
+    - [`Eduba.ShowCollaborators`](#edubashowcollaborators)
     - [`Eduba.Alias`](#edubaalias)
     - [`Eduba.ShareGateway`](#edubasharegateway)
     - [`Eduba.DropDelay`](#edubadropdelay)
@@ -1298,6 +1299,7 @@ Options for [Eduba](../README.md), which shows other nodes what this node replic
 When `true`, the node tells the network which files it replicates:
 
 - It publishes the list of its [on-demand pins](#ondemandpinning), with their names, how many files each of them is, the node each was taken from, and for a file that [a trusted node passed on](eduba.md#trusting-a-collaborator) the node that one had it from, under its own [IPNS](https://docs.ipfs.tech/concepts/ipns/) name. Anyone who knows the peer ID can read the list with `ipfs eduba show <peer ID>`, and anyone who has a CID from it can fetch that file.
+- The list also names the visible nodes that this one collaborates with and those it trusts, unless [`Eduba.ShowCollaborators`](#edubashowcollaborators) is `false`.
 - It pins a small marker file, the same on every node. The providers of that file are the visible nodes, which is how `ipfs eduba nodes` finds them.
 - For its [invite code](eduba.md#invite-code), and for each one it accepted from another node, it adds a value to the list that is derived from the code and does not reveal it. For an accepted code it also pins a small file, by which the node that handed out the code finds it. A node has no invite code unless `ipfs eduba invite new` gave it one.
 
@@ -1312,6 +1314,24 @@ $ ipfs config --json Eduba.Visible false
 ```
 
 Default: `false`. The [`eduba` profile](#eduba-profile) sets it to `true`.
+
+Type: `flag`
+
+### `Eduba.ShowCollaborators`
+
+Whether the list of a [visible](#edubavisible) node also names the nodes that it [collaborates](eduba.md#collaborating) with, and those of them that it [trusts](eduba.md#trusting-a-collaborator). Other nodes show that in their graph. Without it they guess from where the files of this node came from, and see nothing of a collaboration that brought no files.
+
+Anyone can read that and keep a copy of it. Trust also tells whose files reach this node without a further look, which helps somebody who wants to spread something.
+
+A collaborator is named only if this node has seen that it is visible too, so none is if [`Eduba.RememberNodes`](#edubaremembernodes) is off. To name nobody:
+
+```console
+$ ipfs config --json Eduba.ShowCollaborators false
+```
+
+The sources of the files stay in the list. A change applies within seconds, without a restart.
+
+Default: `true`
 
 Type: `flag`
 

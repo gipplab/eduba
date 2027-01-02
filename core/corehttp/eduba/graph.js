@@ -15,15 +15,22 @@ const LETTERS = 16 // of a name that are drawn
 
 const places = new Map() // id -> where a node was, so that it stays about there
 
-// Whom a node collaborates with, as far as its list tells where its files came
-// from, which it does not for a live collection. Files that were passed on come
-// only from a node it trusts, and a single entry is a weak bond.
-export function bonds (from, listed) {
-  const taken = Map.groupBy(listed.filter((file) => file.From && !file.Live), (file) => file.From)
-  return [...taken].map(([to, entries]) => {
+// The bonds of a node: to those that it collaborates with, stronger to those that
+// it trusts, and weak to any other that it has files from. If it does not tell whom
+// it collaborates with, its files have to do: one that was passed on comes only from
+// a node it trusts, and a single one is a weak bond. A live collection does not tell
+// whose it is.
+export function bonds (from, { Files = [], Collaborators, Trusted = [] } = {}) {
+  const taken = Map.groupBy(Files.filter((file) => file.From && !file.Live), (file) => file.From)
+  const found = new Map([...taken].map(([to, entries]) => {
+    if (Collaborators) return [to, 'weak']
     const bond = entries.length === 1 ? 'weak' : ''
-    return { from, to, bond: entries.some((file) => file.Origin) ? 'trust' : bond }
-  })
+    return [to, entries.some((file) => file.Origin) ? 'trust' : bond]
+  }))
+  for (const to of Collaborators ?? []) found.set(to, '')
+  for (const to of Trusted) found.set(to, 'trust')
+  found.delete(from)
+  return [...found].map(([to, bond]) => ({ from, to, bond }))
 }
 
 // Draws nodes with an id, name, note, kind, radius and the Set of their cids. A

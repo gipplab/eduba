@@ -418,6 +418,26 @@ func (c *Collaborators) List(ctx context.Context) ([]peer.ID, error) {
 	return c.ids(ctx, collaboratorsKey)
 }
 
+// visible returns the collaborators that are visible, as far as this node knows, and
+// those of them that are trusted.
+func (c *Collaborators) visible(ctx context.Context) (collaborators, trusted []peer.ID, err error) {
+	seen, err := c.ids(ctx, seenKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	if collaborators, err = c.List(ctx); err != nil {
+		return nil, nil, err
+	}
+	if trusted, err = c.Trusted(ctx); err != nil {
+		return nil, nil, err
+	}
+	hidden := func(id peer.ID) bool { return !slices.Contains(seen, id) }
+	collaborators, trusted = slices.DeleteFunc(collaborators, hidden), slices.DeleteFunc(trusted, hidden)
+	slices.Sort(collaborators)
+	slices.Sort(trusted)
+	return collaborators, trusted, nil
+}
+
 // ids returns the peer IDs that are stored below parent.
 func (c *Collaborators) ids(ctx context.Context, parent datastore.Key) ([]peer.ID, error) {
 	names, err := c.names(ctx, parent)

@@ -77,6 +77,12 @@ type State struct {
 	// Index is the file with the single files of the node, for those who search.
 	Index cid.Cid `json:",omitzero"`
 
+	// Collaborators are the visible nodes that this one collaborates with, and
+	// Trusted those of them that it trusts. Without a list the node does not tell,
+	// while an empty one says that there are none.
+	Collaborators []peer.ID `json:",omitzero"`
+	Trusted       []peer.ID `json:",omitempty"`
+
 	// Renewed is when the node last signed its name. Only the node itself can,
 	// so it was online then.
 	Renewed time.Time `json:"-"`

@@ -160,17 +160,21 @@ type EdubaFileOutput struct {
 }
 
 type EdubaShowOutput struct {
-	Name   string `json:",omitempty"`
-	Files  []EdubaFileOutput
-	Index  string `json:",omitempty"`
-	SeenAt string // when the node last renewed its name
+	Name          string `json:",omitempty"`
+	Files         []EdubaFileOutput
+	Index         string   `json:",omitempty"`
+	Collaborators []string `json:",omitzero"` // none if the node does not tell
+	Trusted       []string `json:",omitempty"`
+	SeenAt        string   // when the node last renewed its name
 }
 
 func edubaShowOutput(state eduba.State) EdubaShowOutput {
 	out := EdubaShowOutput{
-		Name:   state.Name,
-		Files:  make([]EdubaFileOutput, 0, len(state.Files)),
-		SeenAt: state.Renewed.Format(time.RFC3339),
+		Name:          state.Name,
+		Files:         make([]EdubaFileOutput, 0, len(state.Files)),
+		Collaborators: idStrings(state.Collaborators),
+		Trusted:       idStrings(state.Trusted),
+		SeenAt:        state.Renewed.Format(time.RFC3339),
 	}
 	for _, file := range state.Files {
 		shown := EdubaFileOutput{
@@ -191,6 +195,18 @@ func edubaShowOutput(state eduba.State) EdubaShowOutput {
 	return out
 }
 
+// idStrings keeps the difference between no list and an empty one.
+func idStrings(ids []peer.ID) []string {
+	if ids == nil {
+		return nil
+	}
+	texts := make([]string, 0, len(ids))
+	for _, id := range ids {
+		texts = append(texts, id.String())
+	}
+	return texts
+}
+
 var edubaShowCmd = &cmds.Command{
 	Status: cmds.Experimental,
 	Helptext: cmds.HelpText{
@@ -199,7 +215,8 @@ var edubaShowCmd = &cmds.Command{
 Resolves the IPNS name of the peer and shows the alias and the on-demand pins
 it publishes there. A file that the peer took from another node names that
 node, and the node that one had it from if it passed the file on. The number
-of files is there once the peer has read the folders.
+of files is there once the peer has read the folders. The visible nodes that
+the peer collaborates with come first, if it tells.
 `,
 	},
 	Arguments: []cmds.Argument{
@@ -226,6 +243,13 @@ of files is there once the peer has read the folders.
 		cmds.Text: cmds.MakeTypedEncoder(func(req *cmds.Request, w io.Writer, out *EdubaShowOutput) error {
 			if out.Name != "" {
 				fmt.Fprintf(w, "alias=%q\n", out.Name)
+			}
+			for _, id := range out.Collaborators {
+				fmt.Fprintf(w, "collaborator=%s", id)
+				if slices.Contains(out.Trusted, id) {
+					fmt.Fprint(w, "  trusted")
+				}
+				fmt.Fprintln(w)
 			}
 			for _, file := range out.Files {
 				fmt.Fprint(w, file.Cid)
