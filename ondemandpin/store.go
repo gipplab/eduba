@@ -42,6 +42,9 @@ type Record struct {
 
 	// Sightings are the providers that recent lookups found, the latest first.
 	Sightings []Sighting `json:"Sightings,omitempty"`
+
+	// Wait is how long the last check was put off, while that gets longer and longer.
+	Wait time.Duration `json:"Wait,omitempty"`
 }
 
 // A Sighting is when a lookup last found a provider.

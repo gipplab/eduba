@@ -306,7 +306,7 @@ type OnDemandLsOutput struct {
 	Providers         *int   `json:"Providers,omitempty"` // live lookup only
 	ProvidersUnknown  bool   `json:"ProvidersUnknown,omitempty"`
 	LastProviderCount *int   `json:"LastProviderCount,omitempty"`
-	KnownProviders    *int   `json:"KnownProviders,omitempty"` // of the last 6 hours
+	KnownProviders    *int   `json:"KnownProviders,omitempty"` // of the last 12 hours
 	LastCheckedAt     string `json:"LastCheckedAt,omitempty"`
 	LastResult        string `json:"LastResult,omitempty"`
 	LastAboveTarget   string `json:"LastAboveTarget,omitempty"`
@@ -323,7 +323,7 @@ var listOnDemandPinCmd = &cmds.Command{
 		ShortDescription: `
 Lists registered CIDs with last check result, provider count, and unpin time.
 A check may miss providers, so known-providers counts what the checks of the
-last 6 hours found together.
+last 12 hours found together.
 Use --live for a fresh DHT provider count (requires content routing).
 With --num-providers a live count ends once it has found that many, which
 is quicker for content that has many providers.

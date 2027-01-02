@@ -225,6 +225,7 @@ func newTestChecker(t *testing.T) (*Checker, *Store, *mockRouting, *mockPins, *f
 	checker.unpinGracePeriod = 200 * time.Millisecond
 	checker.now = clock.Now
 	checker.graceJitter = func() time.Duration { return 0 }
+	checker.spread = func(wait time.Duration) time.Duration { return wait }
 
 	return checker, store, r, p, clock, prov
 }
@@ -503,6 +504,49 @@ func TestCheckerRemembersProviders(t *testing.T) {
 	rec = check(time.Hour, all[5:])
 	assert.Equal(t, 8, rec.KnownProviders(), "no more are kept than it takes to exceed the target")
 	assert.Equal(t, "deadband", rec.LastResult)
+}
+
+// Every check takes a lookup, which has nothing to tell as long as nothing changes.
+func TestCheckerWaitsLongerWhileNothingChanges(t *testing.T) {
+	checker, store, r, p, clock, _ := newTestChecker(t) // min=5, max=7
+	store.now = clock.Now
+	c := testCID(t, "quiet")
+	require.NoError(t, store.Add(t.Context(), c))
+	p.set(c, OnDemandPinName)
+	waits := func(checks int) (intervals []int) {
+		for range checks {
+			checker.checkAll(t.Context())
+			wait := mustGet(t, store, c).NextCheckAt.Sub(clock.Now())
+			intervals = append(intervals, int(wait/checker.checkInterval))
+			clock.Advance(wait)
+		}
+		return intervals
+	}
+
+	assert.Equal(t, []int{2, 2, 2}, waits(3), "somebody may be waiting for the first copy")
+	r.setProviders(c, providers(3)...)
+	assert.Equal(t, []int{2, 4, 8, 12, 12}, waits(5))
+	r.setProviders(c, providers(4)...)
+	assert.Equal(t, []int{2, 4}, waits(2), "there is another copy")
+	checker.checkRecord(t.Context(), mustGet(t, store, c), true)
+	clock.Advance(2 * checker.checkInterval)
+	assert.Equal(t, []int{4}, waits(1), "the user asked for a check, which starts over")
+
+	r.setProviders(c)
+	clock.Advance(newFor)
+	assert.Equal(t, []int{2, 4, 8}, waits(3), "nobody is waiting any more")
+}
+
+func TestCheckerSpreadsChecks(t *testing.T) {
+	checker := NewChecker(nil, nil, nil, nil, nil, "", config.OnDemandPinning{})
+	waits := make(map[time.Duration]struct{})
+	for range 100 {
+		wait := checker.spread(time.Hour)
+		assert.LessOrEqual(t, wait, time.Hour)
+		assert.Greater(t, wait, 45*time.Minute)
+		waits[wait] = struct{}{}
+	}
+	assert.Greater(t, len(waits), 50)
 }
 
 func TestCheckerSkipsWhenProviderCountUnknown(t *testing.T) {

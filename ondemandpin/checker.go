@@ -36,12 +36,17 @@ const CheckTimeout = 5 * time.Minute
 const (
 	lookupParallelism     = 8
 	stableCheckMultiplier = 2
+	quietCheckMultiplier  = 12
 	rankedLookupLimit     = 64
 
 	// providerMemory is how long a provider counts after a lookup found it,
-	// since a single lookup may miss some. It adds little to the 48h for which
-	// the DHT lists a provider that is gone.
-	providerMemory = 6 * time.Hour
+	// since a single lookup may miss some. It spans several checks, and adds little
+	// to the 48h for which the DHT lists a provider that is gone.
+	providerMemory = 12 * time.Hour
+
+	// newFor is how long the checks of content that nobody else has do not get
+	// rarer. Whoever added it may be waiting for the first copy.
+	newFor = 24 * time.Hour
 )
 
 type PinOwnership struct {
@@ -93,6 +98,7 @@ type Checker struct {
 
 	now         func() time.Time
 	graceJitter func() time.Duration
+	spread      func(wait time.Duration) time.Duration // keeps checks from falling due together
 
 	roomMu      sync.Mutex // one check makes room at a time
 	collect     atomic.Pointer[func(context.Context) error]
@@ -150,6 +156,7 @@ func NewChecker(
 		checking:  make(map[cid.Cid]bool),
 	}
 	c.graceJitter = c.defaultGraceJitter
+	c.spread = func(wait time.Duration) time.Duration { return wait - rand.N(wait/4) }
 	return c
 }
 
@@ -204,6 +211,7 @@ func (c *Checker) Run(ctx context.Context) {
 func (c *Checker) checkRecord(ctx context.Context, rec *Record, immediate bool) {
 	if immediate {
 		rec.FailureCount = 0
+		rec.Wait = 0
 		rec.NextCheckAt = time.Time{}
 	} else if !rec.NextCheckAt.IsZero() && c.now().Before(rec.NextCheckAt) {
 		return
@@ -245,10 +253,14 @@ func (c *Checker) checkRecord(ctx context.Context, rec *Record, immediate bool) 
 	}
 	log.Debugw("provider count", "cid", rec.Cid, "count", count, "min", c.replicationMin, "max", c.replicationMax, "hasOnDemandPin", own.HasOnDemandPin)
 
+	before := rec.KnownProviders()
 	rec.LastProviderCount = count
 	rec.CloserProviders = unpinRank(c.selfID, providers, rec.Cid)
 	rec.remember(providers, c.now(), c.replicationMax+1)
 	known := rec.KnownProviders()
+	if known != before || known == 0 && c.now().Sub(rec.CreatedAt) < newFor {
+		rec.Wait = 0
+	}
 	switch {
 	case known < c.replicationMin:
 		if err := c.handleUnderReplicated(ctx, lookupCtx, endLookup, rec, known, own); err != nil {
@@ -472,6 +484,10 @@ func (c *Checker) scheduleNext(rec *Record, outcome string) {
 		rec.NextCheckAt = rec.UnpinAt
 	case "pinned", "would-pin":
 		rec.NextCheckAt = now.Add(c.checkInterval)
+	case "holding", "deadband", "above-max", "unpin-disabled", "own-content", "room-left":
+		// the node has nothing to do, so every wait is twice as long as the one before
+		rec.Wait = min(max(2*rec.Wait, stableCheckMultiplier*c.checkInterval), quietCheckMultiplier*c.checkInterval)
+		rec.NextCheckAt = now.Add(c.spread(rec.Wait))
 	default:
 		rec.NextCheckAt = now.Add(stableCheckMultiplier * c.checkInterval)
 	}

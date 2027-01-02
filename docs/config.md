@@ -2471,7 +2471,7 @@ this differs from ipfs-cluster replication.
 ### `OnDemandPinning.ReplicationTargetMin`
 
 Pin when fewer than this many providers are found in the DHT (excluding the
-local node). A single lookup may miss some, so a provider counts for 6 hours
+local node). A single lookup may miss some, so a provider counts for 12 hours
 after it was last found.
 
 Default: `5`
@@ -2491,10 +2491,20 @@ Type: `optionalInteger`
 ### `OnDemandPinning.CheckInterval`
 
 How often the checker starts a sweep of registered CIDs. CIDs with a future
-`NextCheckAt` are skipped (failed checks back off with
-`CheckInterval * 2^(failures-1)`, max 72h; deadband/holding wait
-`2 * CheckInterval`). Due lookups run concurrently so a slow pin does not
-stall the rest of the sweep.
+`NextCheckAt` are skipped:
+
+- A CID that was just pinned waits `CheckInterval`, and one without room
+  `2 * CheckInterval`.
+- A CID for which the node has nothing to do waits `2 * CheckInterval` at first.
+  While its number of providers stays the same, every wait is twice as long as the
+  one before, up to `12 * CheckInterval`, which is 2 hours by default. Each check
+  is a DHT lookup that contacts dozens of peers. The waits are up to a quarter
+  shorter at random, so that checks do not fall due together, and do not grow in
+  the first 24 hours of a CID that nobody else has.
+- After a failed check it is `CheckInterval * 2^(failures-1)`, max 72h.
+
+`ipfs pin ondemand check` checks at once and starts over. Due lookups run
+concurrently so a slow pin does not stall the rest of the sweep.
 
 Default: `"10m"`
 
