@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ipfs/boxo/ipns"
+	"github.com/ipfs/boxo/path"
 	offlineroute "github.com/ipfs/boxo/routing/offline"
 	"github.com/ipfs/go-cid"
 	cmds "github.com/ipfs/go-ipfs-cmds"
@@ -29,6 +31,9 @@ const (
 	edubaNumOptionName      = "num"
 	edubaPruneOptionName    = "prune"
 	edubaNameOptionName     = "name"
+	edubaToOptionName       = "to"
+	edubaKeyOptionName      = "key"
+	edubaReplaceOptionName  = "replace"
 	edubaCachedOptionName   = "cached"
 	edubaTitleOptionName    = "title"
 	edubaKeywordsOptionName = "keywords"
@@ -40,6 +45,8 @@ const (
 
 	edubaMaxKeySize = 1024
 )
+
+var errOnDemandPinningDisabled = errors.New("on-demand pinning is not enabled; set Experimental.OnDemandPinningEnabled = true in config")
 
 var EdubaCmd = &cmds.Command{
 	Status: cmds.Experimental,
@@ -61,6 +68,7 @@ invite code a node collaborates with everyone who accepts it.
 		"index":    edubaIndexCmd,
 		"metadata": edubaMetadataCmd,
 		"take":     edubaTakeCmd,
+		"live":     edubaLiveCmd,
 		"ai":       edubaAICmd,
 		"peer":     edubaPeerCmd,
 		"collab":   edubaCollabCmd,
@@ -148,6 +156,7 @@ type EdubaFileOutput struct {
 	From   string `json:",omitempty"`
 	Origin string `json:",omitempty"`
 	Count  int    `json:",omitempty"`
+	Live   string `json:",omitempty"` // the IPNS name, if it is a live collection
 }
 
 type EdubaShowOutput struct {
@@ -164,13 +173,17 @@ func edubaShowOutput(state eduba.State) EdubaShowOutput {
 		SeenAt: state.Renewed.Format(time.RFC3339),
 	}
 	for _, file := range state.Files {
-		out.Files = append(out.Files, EdubaFileOutput{
+		shown := EdubaFileOutput{
 			Cid:    file.Cid.String(),
 			Name:   file.Name,
 			From:   file.From.String(),
 			Origin: file.Origin.String(),
 			Count:  file.Count,
-		})
+		}
+		if file.Live != (ipns.Name{}) {
+			shown.Live = file.Live.String()
+		}
+		out.Files = append(out.Files, shown)
 	}
 	if state.Index.Defined() {
 		out.Index = state.Index.String()
@@ -227,6 +240,9 @@ of files is there once the peer has read the folders.
 				}
 				if file.Count > 0 {
 					fmt.Fprintf(w, "  files=%d", file.Count)
+				}
+				if file.Live != "" {
+					fmt.Fprintf(w, "  live=%s", file.Live)
 				}
 				fmt.Fprintln(w)
 			}
@@ -534,6 +550,346 @@ Eduba.Search is switched off.
 	},
 }
 
+type EdubaLiveOutput struct {
+	Name      string // the IPNS name
+	Key       string // the name of its key in the keystore
+	Cid       string
+	Changed   string
+	Archived  bool   // the current version stays when the next one replaces it
+	Published bool   // the name leads to the current version
+	From      string `json:",omitempty"` // the source of its entry, if it belongs to another node
+}
+
+func emitLive(res cmds.ResponseEmitter, live eduba.Collection) error {
+	var from string
+	if live.Record != nil {
+		from = live.Name.Peer().String()
+	}
+	return res.Emit(&EdubaLiveOutput{
+		Name:      live.Name.String(),
+		Key:       live.Key,
+		Cid:       live.Cid.String(),
+		Changed:   live.Changed.Format(time.RFC3339),
+		Archived:  live.Archived,
+		Published: live.Published == live.Cid,
+		From:      from,
+	})
+}
+
+var edubaLiveEncoders = cmds.EncoderMap{
+	cmds.Text: cmds.MakeTypedEncoder(func(req *cmds.Request, w io.Writer, out *EdubaLiveOutput) error {
+		fmt.Fprintf(w, "%s  %s  changed=%s", out.Name, out.Cid, out.Changed)
+		if out.From != "" {
+			fmt.Fprint(w, "  followed")
+		} else {
+			fmt.Fprintf(w, "  key=%s", out.Key)
+		}
+		if out.Archived {
+			fmt.Fprint(w, "  archived")
+		}
+		if !out.Published {
+			fmt.Fprint(w, "  publishing")
+		}
+		_, err := fmt.Fprintln(w)
+		return err
+	}),
+}
+
+func edubaCollections(req *cmds.Request, env cmds.Environment) (*eduba.Collections, error) {
+	n, err := cmdenv.GetNode(env)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := n.Repo.Config()
+	if err != nil {
+		return nil, err
+	}
+	if !cfg.Experimental.OnDemandPinningEnabled {
+		return nil, errOnDemandPinningDisabled
+	}
+	layout, err := cfg.Import.MFSRootOptions()
+	if err != nil {
+		return nil, err
+	}
+	api, err := cmdenv.GetApi(env, req)
+	if err != nil {
+		return nil, err
+	}
+	return eduba.NewCollections(api, n.Blockstore, n.Pinning, n.OnDemandPinStore, n.Repo.Datastore(), n.OnDemandPinChecker, layout...), nil
+}
+
+// edubaLiveRun runs a command on the collection that its first argument names, with
+// what open returns.
+func edubaLiveRun[T any](open func(*cmds.Request, cmds.Environment) (T, error), run func(*cmds.Request, T, ipns.Name) (eduba.Collection, error)) cmds.Function {
+	return func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		opened, err := open(req, env)
+		if err != nil {
+			return err
+		}
+		name, err := ipns.NameFromString(req.Arguments[0])
+		if err != nil {
+			return fmt.Errorf("invalid name %q: %w", req.Arguments[0], err)
+		}
+		live, err := run(req, opened, name)
+		if err != nil {
+			return err
+		}
+		return emitLive(res, live)
+	}
+}
+
+var edubaLiveNameArg = cmds.StringArg("name", true, false, "IPNS name of the collection.")
+
+var edubaLiveCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Manage live collections, which are folders that can change.",
+		ShortDescription: `
+A folder never changes under its CID, which makes it an archive. A live
+collection also has an IPNS name, which always leads to its current version:
+
+  $ ipfs eduba live add <cid>
+  $ ipfs add -Q -w --pin=false paper.pdf
+  $ ipfs eduba live put <name> <cid of the folder around paper.pdf>
+
+Every version is registered for on-demand pinning in place of the one before.
+Nodes that collaborate with this one take the new version, and let go of the
+old one after their Eduba.DropDelay.
+
+Only this node can change the collection, since it has the key of the name.
+Back it up with 'ipfs key export'. 'ipfs eduba live add --key' takes it after
+'ipfs key import', also on another node, once the collection has ended here.
+
+Any other node can follow the collection, and replicates what it becomes:
+
+  $ ipfs eduba live follow <name>
+`,
+	},
+	Subcommands: map[string]*cmds.Command{
+		"add":      edubaLiveAddCmd,
+		"rm":       edubaLiveRmCmd,
+		"ls":       edubaLiveLsCmd,
+		"put":      edubaLivePutCmd,
+		"drop":     edubaLiveDropCmd,
+		"archive":  edubaLiveArchiveCmd,
+		"follow":   edubaLiveFollowCmd,
+		"unfollow": edubaLiveUnfollowCmd,
+	},
+}
+
+var edubaLiveAddCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Make a folder a live collection.",
+		ShortDescription: `
+Gives the folder an IPNS name, which the daemon publishes within seconds, also
+on a node that is not visible. The folder is registered for on-demand pinning.
+One that is registered already stays as an archive when the collection
+changes, unless --replace is given.
+
+With --key the name is the one of a key that this node has already. That
+brings a collection back from a backup, or to another node. Two nodes with the
+same key undo the changes of each other.
+`,
+	},
+	Arguments: []cmds.Argument{
+		cmds.StringArg("cid", true, false, "CID of the folder."),
+	},
+	Options: []cmds.Option{
+		cmds.StringOption(edubaNameOptionName, "What to call it if it is not registered yet."),
+		cmds.StringOption(edubaKeyOptionName, "Name of the key to use, instead of a new one."),
+		cmds.BoolOption(edubaReplaceOptionName, "Keep no archive of the folder."),
+	},
+	Type: EdubaLiveOutput{},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		title, _ := req.Options[edubaNameOptionName].(string)
+		if err := cmdutils.ValidatePinName(title); err != nil {
+			return err
+		}
+		collections, err := edubaCollections(req, env)
+		if err != nil {
+			return err
+		}
+		folder, err := cmdutils.CidFromArg(req.Arguments[0])
+		if err != nil {
+			return err
+		}
+		key, _ := req.Options[edubaKeyOptionName].(string)
+		replace, _ := req.Options[edubaReplaceOptionName].(bool)
+		live, err := collections.Add(req.Context, folder, title, key, replace)
+		if err != nil {
+			return err
+		}
+		return emitLive(res, live)
+	},
+	Encoders: edubaLiveEncoders,
+}
+
+var edubaLiveRmCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "End a live collection and keep its current version.",
+		ShortDescription: `
+The folder stays registered and no longer changes. This deletes the key of the
+name, which cannot be undone. The name leads to the version that was published
+last for up to 48 hours more.
+`,
+	},
+	Arguments: []cmds.Argument{edubaLiveNameArg},
+	Type:      EdubaLiveOutput{},
+	Run: edubaLiveRun(edubaCollections, func(req *cmds.Request, collections *eduba.Collections, name ipns.Name) (eduba.Collection, error) {
+		return collections.Remove(req.Context, name)
+	}),
+	Encoders: edubaLiveEncoders,
+}
+
+var edubaLiveLsCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "List the live collections that this node has or follows.",
+		ShortDescription: `
+Shows the IPNS name, the current version, when it changed and what the key of
+the name is called, the collection that changed last first.
+`,
+	},
+	Type: EdubaLiveOutput{},
+	Run: func(req *cmds.Request, res cmds.ResponseEmitter, env cmds.Environment) error {
+		collections, err := edubaCollections(req, env)
+		if err != nil {
+			return err
+		}
+		listed, err := collections.List(req.Context)
+		if err != nil {
+			return err
+		}
+		for _, live := range listed {
+			if err := emitLive(res, live); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
+	Encoders: edubaLiveEncoders,
+}
+
+var edubaLivePutCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Copy files and folders into a live collection.",
+		ShortDescription: `
+Each goes by the last part of its path and replaces what has the same name in
+the collection. Of a folder that is given by its CID alone, everything that is
+in it is copied:
+
+  $ ipfs eduba live put <name> /ipfs/<cid>/2026/paper.pdf
+  $ ipfs eduba live put <name> /ipfs/<cid> --to 2026
+`,
+	},
+	Arguments: []cmds.Argument{
+		edubaLiveNameArg,
+		cmds.StringArg("path", true, true, "Path(s) of what to copy."),
+	},
+	Options: []cmds.Option{
+		cmds.StringOption(edubaToOptionName, "The folder in the collection to copy into."),
+	},
+	Type: EdubaLiveOutput{},
+	Run: edubaLiveRun(edubaCollections, func(req *cmds.Request, collections *eduba.Collections, name ipns.Name) (eduba.Collection, error) {
+		to, _ := req.Options[edubaToOptionName].(string)
+		sources := make([]path.Path, 0, len(req.Arguments)-1)
+		for _, arg := range req.Arguments[1:] {
+			source, err := cmdutils.PathOrCidPath(arg)
+			if err != nil {
+				return eduba.Collection{}, err
+			}
+			sources = append(sources, source)
+		}
+		return collections.Put(req.Context, name, to, sources)
+	}),
+	Encoders: edubaLiveEncoders,
+}
+
+var edubaLiveDropCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Remove files and folders from a live collection.",
+		ShortDescription: `
+They are gone from the next version on. Whoever has an earlier version can
+keep it.
+`,
+	},
+	Arguments: []cmds.Argument{
+		edubaLiveNameArg,
+		cmds.StringArg("file", true, true, "Path(s) in the collection, such as 2026/paper.pdf."),
+	},
+	Type: EdubaLiveOutput{},
+	Run: edubaLiveRun(edubaCollections, func(req *cmds.Request, collections *eduba.Collections, name ipns.Name) (eduba.Collection, error) {
+		return collections.Drop(req.Context, name, req.Arguments[1:])
+	}),
+	Encoders: edubaLiveEncoders,
+}
+
+var edubaLiveArchiveCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Keep the current version of a live collection.",
+		ShortDescription: `
+It stays registered under its CID when the collection changes, for example
+because a paper cites it.
+`,
+	},
+	Arguments: []cmds.Argument{edubaLiveNameArg},
+	Type:      EdubaLiveOutput{},
+	Run: edubaLiveRun(edubaCollections, func(req *cmds.Request, collections *eduba.Collections, name ipns.Name) (eduba.Collection, error) {
+		return collections.Archive(req.Context, name)
+	}),
+	Encoders: edubaLiveEncoders,
+}
+
+var edubaLiveFollowCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Replicate a live collection of another node.",
+		ShortDescription: `
+Registers the collection for on-demand pinning and looks for a new version
+every 5 minutes. So this node also fetches what its owner adds later. What is
+no longer in the collection goes after Eduba.DropDelay, as with a
+collaboration, and not before the new version is here.
+
+This node also keeps the name known while the owner is offline. For a
+collection that is followed already it looks for a new version at once.
+`,
+	},
+	Arguments: []cmds.Argument{edubaLiveNameArg},
+	Options: []cmds.Option{
+		cmds.StringOption(edubaNameOptionName, "What to call it on this node."),
+	},
+	Type: EdubaLiveOutput{},
+	Run: edubaLiveRun(edubaReplicating, func(req *cmds.Request, collaborators *eduba.Collaborators, name ipns.Name) (eduba.Collection, error) {
+		title, _ := req.Options[edubaNameOptionName].(string)
+		if err := cmdutils.ValidatePinName(title); err != nil {
+			return eduba.Collection{}, err
+		}
+		return collaborators.Follow(req.Context, name, title)
+	}),
+	Encoders: edubaLiveEncoders,
+}
+
+var edubaLiveUnfollowCmd = &cmds.Command{
+	Status: cmds.Experimental,
+	Helptext: cmds.HelpText{
+		Tagline: "Stop following a live collection.",
+		ShortDescription: `
+The current version stays as a folder of this node, which no longer changes.
+`,
+	},
+	Arguments: []cmds.Argument{edubaLiveNameArg},
+	Type:      EdubaLiveOutput{},
+	Run: edubaLiveRun(edubaCollaborators, func(req *cmds.Request, collaborators *eduba.Collaborators, name ipns.Name) (eduba.Collection, error) {
+		return collaborators.Unfollow(req.Context, name)
+	}),
+	Encoders: edubaLiveEncoders,
+}
+
 var edubaAICmd = &cmds.Command{
 	Status: cmds.Experimental,
 	Helptext: cmds.HelpText{
@@ -715,7 +1071,7 @@ func edubaReplicating(req *cmds.Request, env cmds.Environment) (*eduba.Collabora
 		return nil, err
 	}
 	if !cfg.Experimental.OnDemandPinningEnabled {
-		return nil, fmt.Errorf("on-demand pinning is not enabled; set Experimental.OnDemandPinningEnabled = true in config")
+		return nil, errOnDemandPinningDisabled
 	}
 	return edubaCollaborators(req, env)
 }

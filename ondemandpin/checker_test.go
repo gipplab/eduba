@@ -273,6 +273,13 @@ func TestCheckerPinsBelowTarget(t *testing.T) {
 	require.Equal(t, []mh.Multihash{c.Hash()}, prov.keys)
 }
 
+func TestCheckerAnnounce(t *testing.T) {
+	checker, _, _, _, _, prov := newTestChecker(t)
+	c := testCID(t, "next version")
+	require.NoError(t, checker.Announce(c))
+	assert.Equal(t, []mh.Multihash{c.Hash()}, prov.keys)
+}
+
 func TestCheckerDoesNotPinInDeadband(t *testing.T) {
 	ctx := context.Background()
 	checker, store, r, p, clock, _ := newTestChecker(t)

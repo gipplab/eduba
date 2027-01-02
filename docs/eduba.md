@@ -100,6 +100,7 @@ A click on a file then leads to the gateway under the address the UI was opened 
 - Trust in selected collaborators, see below: `ipfs eduba trust`. It extends a collaboration to the files that node took from others.
 - An index of the single files behind what a node added, so that others find them by name, see [below](#search): `ipfs eduba index` and [`Eduba.Search`](config.md#edubasearch).
 - A title, keywords, source and license for files and folders, see [below](#metadata): `ipfs eduba metadata`.
+- Folders that can change, see [below](#live-collections): `ipfs eduba live`.
 - Titles and keywords from an AI for that index, see [below](#keywords-from-an-ai): `ipfs eduba ai` and [`Eduba.AI`](config.md#edubaai). It is off until it is given a key.
 - An invite code, see below: `ipfs eduba invite`. With it this node collaborates with everyone who accepts it.
 - The launcher `bin/eduba`, with `bin/eduba.cmd` for a download on Windows. In a download it opens the UI in the browser, see [`EDUBA_BROWSER`](environment-variables.md#eduba_browser).
@@ -123,7 +124,7 @@ The page asks the node about copies and folders only for the entries it shows, s
 A click on the name of a file opens it through the gateway of this node. A click on a folder shows what it holds.
 Every entry starts with the same three icons: a file and a folder, what is in a folder, and the entries of another node.
 The pencil gives it [metadata](#metadata), such as a title, and is bright once it has some.
-The fingerprint copies its CID, and shows it while the pointer rests on it.
+The fingerprint copies its CID, or the IPNS name of a [live collection](#live-collections), and shows it while the pointer rests on it. "Add files" takes that as well as a link.
 "Copy link" gives a link through the public gateway in [`Eduba.ShareGateway`](config.md#edubasharegateway), which opens in any browser. Without a gateway it is an `ipfs://` link.
 On a narrow screen these two are in the dialog of the pencil.
 The link to an entry inside a folder leads through that folder and ends with the name of the entry. Any other link carries no file name, so the UI asks for one when a file is added by its link.
@@ -156,7 +157,7 @@ The graph has up to 100 nodes, the list has all of them.
 
 ## Search
 
-The field finds a file by words that are all in its name, its title or its keywords, by six or more characters of its CID, or by a link to it.
+The field finds a file by words that are all in its name, its title or its keywords, by six or more characters of its fingerprint, or by a link to it.
 The files of this node come first. Below them are the files inside its folders, and what other nodes have. A file that several nodes have is there once.
 A file with a title goes by that, with its name next to it. Its keywords show while the pointer rests on it.
 
@@ -266,6 +267,44 @@ $ ipfs config --json Eduba.Visible false
 The node then replaces its list with an empty one, and the UI shows "invisible" at the top. What others read before stays with them, and its collaborators keep its files for 72 hours more.
 
 A repository that was set up for Eduba before nodes became visible stays invisible until the profile is applied again or the option is set to `true`.
+
+## Live collections
+
+A folder never changes under its CID. That makes it an archive: a link to it always shows the same files, so a paper can cite it.
+A live collection is a folder that its owner can change. It has an [IPNS name](https://docs.ipfs.tech/concepts/ipns/) of its own, and a link to that always shows the current version.
+
+In the UI a folder is an archive unless "Live collection" is ticked, in the dialog that opens after it was added or later with its pencil. An open live collection offers "Add files" and "Add folder", and a cross removes what is in it. What is added replaces what has the same name there.
+
+```console
+$ ipfs eduba live add <CID>
+$ ipfs add -Q -w --pin=false paper.pdf
+$ ipfs eduba live put <name> <CID of the folder around paper.pdf>
+$ ipfs eduba live drop <name> drafts/old.pdf
+$ ipfs eduba live ls
+```
+
+- Every change makes a new version, which is an entry like any other folder. It takes the place of the one before, with the same name and metadata, and shares the files that stayed the same. Two collections of a node cannot have exactly the same files.
+- A collaborator takes the new version within 5 minutes, and lets go of the old one after its [`Eduba.DropDelay`](config.md#edubadropdelay). So what was removed stays there for 72 hours. Until a collaborator has the new version, only the owner has what is new in it.
+- An archive stays when it becomes a live collection, as an entry of its own from the first change on. A folder that is ticked right after it was added, or made live with `--replace`, leaves no archive. "Archive this version", or `ipfs eduba live archive`, keeps a later version.
+- Only the owner has the key that a change takes. Back it up with `ipfs key export`, by the name that `ipfs eduba live ls` shows. After `ipfs key import`, `ipfs eduba live add --key <key> <CID>` goes on from the version with that CID, also on another node. One that follows the collection has to unfollow it first. Use a key on one node at a time.
+- A visible node lists the name next to the current version. The name of an invisible one is published too, but nobody finds it without the link.
+- The DHT forgets a name that is not renewed for 48 hours. So the link stops working when the owner is offline for longer and nobody follows the collection, and works again once the owner is back.
+- `ipfs eduba live rm`, or taking the tick off, ends a collection. The folder stays as an archive. The key is deleted, so only a backup of it brings the collection back.
+
+### Follow a collection of another node
+
+A node can replicate a live collection of another one without collaborating with it. In the list of that node, "Add to your files" asks whether to follow the collection or to keep only this version. Anywhere else its fingerprint is enough, by "Add files" in the UI or with a command:
+
+```console
+$ ipfs eduba live follow --name "Their papers" <name>
+$ ipfs eduba live unfollow <name>
+```
+
+- The node looks for a new version every 5 minutes and replicates it like any other folder. The old one goes after [`Eduba.DropDelay`](config.md#edubadropdelay), and not before the new one is here.
+- The owner decides what comes next, so follow only those you trust, as with a [collaboration](#collaborating).
+- The node announces the name every 12 hours. So the link works as long as anybody follows the collection, for up to a year after the owner last signed it.
+- `ipfs eduba live unfollow` keeps the current version as an archive of this node. Removing the collection ends the following as well, but the end of a collaboration with its owner does not.
+- The collaborators of a node do not take what it follows, not even those that [trust](#trusting-a-collaborator) it. They can follow the collection themselves.
 
 ## Collaborating
 

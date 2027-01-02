@@ -1,7 +1,7 @@
 import { api, limit, send, stream, upload } from './api.js'
 import { $, el, icon, action, copier, copy, copyOnClick, redraw, dialogsClosed, openDialog, ask, askName } from './dom.js'
 import { bonds, drawGraph } from './graph.js'
-import { gatewayURL, parseLink, shareLink } from './links.js'
+import { gatewayURL, isCollection, parseLink, shareLink } from './links.js'
 import { changedMetadata, fillMetadata, remark } from './metadata.js'
 
 const LIVE_TTL = 2 * 60 * 1000
@@ -34,6 +34,7 @@ let peers = new Set() // peer IDs of the nodes that were added and not forgotten
 let collaborators = new Set() // peer IDs of the nodes this one collaborates with
 let trusted = new Set() // peer IDs of the collaborators whose taken files are replicated too
 let blocked = new Set() // Cids that collaborations leave out
+let collections = new Map() // Cid -> the live collection that it is the current version of
 let unlisted = new Map() // Cid -> when this node lets go of a file that its node no longer lists
 let self = '' // peer ID of this node
 let alias = '' // the name this node gives itself
@@ -92,7 +93,9 @@ function describe (file) {
   const releaseAt = here && !always ? file.UnpinAt : ''
   const leaving = dropAt || releaseAt ? day(dropAt || releaseAt) : ''
 
-  return { name: title(file), here, leaving, unlisted: Boolean(dropAt), others, note }
+  const reason = followedIn(file) ? 'There is a newer version' : 'Its node no longer lists this file'
+
+  return { name: title(file), here, leaving, unlisted: dropAt ? reason : '', others, note }
 }
 
 function day (iso) {
@@ -154,19 +157,40 @@ function openLink (path, name, text) {
 }
 
 // What every entry offers, a file or a folder, wherever it is listed.
-function links (path, cid, name) {
+function links (path, cid, name, ipns) {
   const actions = el('td', 'actions')
   const edit = action('edit', 'Metadata')
   edit.classList.toggle('quiet', !metadata.has(cid))
-  edit.onclick = () => openMetadata(path, cid, name)
-  actions.append(edit, ...copiers(path, cid))
+  edit.onclick = () => openMetadata(path, cid, name, ipns)
+  actions.append(edit, ...copiers(path, cid, ipns))
   return actions
 }
 
-function copiers (path, cid) {
-  const print = copier('cid', 'Copy CID', () => cid)
-  print.title += ` ${cid}`
-  return [print, copier('link', 'Copy link', () => shareLink(shareGateway, path))]
+function copiers (path, cid, ipns = inFolder(path).length === 0 && collectionAt(path)?.Name) {
+  const print = copier('cid', 'Copy fingerprint', () => print.value)
+  print.value = ipns || cid
+  print.title += ` ${print.value}`
+  return [print, copier('link', 'Copy link', () => shareLink(shareGateway, ipns ? `/ipns/${ipns}` : linkPath(path)))]
+}
+
+// A live collection goes by its name, so that a link shows the version of the day.
+function linkPath (path) {
+  const live = collectionAt(path)
+  return live ? ['/ipns', live.Name, ...inFolder(path)].join('/') : path
+}
+
+// The live collection of another node that this one has a file from.
+function followedIn (file) {
+  return file.From && [...collections.values()].find((live) => live.From === file.From)
+}
+
+// The live collection that a path leads into, and the names that follow its CID.
+function collectionAt (path) {
+  return collections.get(path.split('/')[2])
+}
+
+function inFolder (path) {
+  return path.split('/').slice(3)
 }
 
 function copies (view) {
@@ -181,7 +205,7 @@ function copies (view) {
   if (view.leaving) {
     row.ariaLabel += `, ${view.unlisted ? 'removed' : 'released'} on ${view.leaving}`
     row.title = view.unlisted
-      ? `Its node no longer lists this file. This device removes it on ${view.leaving}`
+      ? `${view.unlisted}. This device removes it on ${view.leaving}`
       : `This device releases its copy on ${view.leaving}`
   }
   if (view.note) {
@@ -208,6 +232,15 @@ function noteRow (text, depth) {
   return tr
 }
 
+// A button in such a row, which looks like a link.
+function textButton (key, label, onClick) {
+  const button = el('button', '', label)
+  button.type = 'button'
+  button.dataset.key = key
+  button.onclick = onClick
+  return button
+}
+
 // A long list is drawn in part, so that the page stays quick with thousands
 // of entries. upTo is how many entries of a list are drawn.
 function upTo (list) {
@@ -222,15 +255,11 @@ function rest (list, total, depth) {
   const tr = noteRow(`${part.toLocaleString()} of ${total.toLocaleString()}`, depth)
   tr.dataset.key = `rest of ${list}`
   if (part < total) {
-    const button = el('button', '', 'Show more')
-    button.type = 'button'
-    button.dataset.key = 'more'
-    button.onclick = () => {
+    tr.firstChild.append(textButton('more', 'Show more', () => {
       shown.set(list, part + step)
       draw()
       findFolders()
-    }
-    tr.firstChild.append(button)
+    }))
   }
   tr.firstChild.append(sizes())
   return [tr]
@@ -262,8 +291,9 @@ const byName = new Intl.Collator(undefined, { numeric: true })
 function catalog () {
   if (entries) return entries
   const found = new Map()
-  const add = (id, { Cid, Name = '', Folder = '', Title = '', Keywords = [], Source = '', License = '' }) => {
-    const entry = found.get(Cid) ?? { Cid, Name, Folder, Title, Keywords, License, text: '', holders: new Set() }
+  const add = (id, { Cid, Live, Name = '', Folder = '', Title = '', Keywords = [], Source = '', License = '' }) => {
+    const entry = found.get(Cid) ?? { Cid, Name, Folder, Title, Keywords, License, ids: [Cid], text: '', holders: new Set() }
+    if (Live) entry.ids.push(Live)
     entry.Name ||= Name
     entry.Title ||= Title
     entry.License ||= License
@@ -295,12 +325,10 @@ function words (said = {}) {
 
 // Whether the search is for a file: by words that are all in the text about
 // it, by a part of its CID that is long enough to mean it, or by a link that
-// holds the CID.
-function fits (cid, text) {
-  const id = cid.toLowerCase()
+// holds the CID. The IPNS name of a live collection does for a CID.
+function fits (ids, text) {
   return wanted.split(/\s+/).every((word) => text.includes(word)) ||
-    (wanted.length >= TAIL && id.includes(wanted)) ||
-    wanted.includes(id)
+    ids.map((id) => id.toLowerCase()).some((id) => (wanted.length >= TAIL && id.includes(wanted)) || wanted.includes(id))
 }
 
 // The own files that the search is for.
@@ -308,14 +336,15 @@ function matching () {
   if (!wanted) return files
   return files.filter((file) => {
     const text = [title(file), words(metadata.get(file.Cid) ?? mirrored.get(file.Cid)), catalog().get(file.Cid)?.text]
-    return fits(file.Cid, text.join(' ').toLowerCase())
+    const ids = [file.Cid, collections.get(file.Cid)?.Name].filter(Boolean)
+    return fits(ids, text.join(' ').toLowerCase())
   })
 }
 
 // What the search finds beyond them.
 function elsewhere () {
   if (!wanted) return []
-  return [...catalog().values()].filter((entry) => !kept.has(entry.Cid) && fits(entry.Cid, entry.text))
+  return [...catalog().values()].filter((entry) => !kept.has(entry.Cid) && fits(entry.ids, entry.text))
 }
 
 // The own files that are on the page.
@@ -343,12 +372,15 @@ function opener (kind, label, key, onClick) {
 // A click on the name opens the entry: a folder in place, a file in the
 // browser, if the gateway is in reach. The text may be a title, which has the
 // name as its tooltip.
-function nameCell (list, path, name, text, folder, depth) {
+function nameCell (list, path, name, text, folder, depth, live) {
   const td = el('td', 'name')
   td.style.setProperty('--depth', depth)
   if (text !== name) td.title = name
-  if (folder) td.append(opener('folder', text, place(list, path), () => toggle(list, path)))
-  else if (gateway) td.append(openLink(path, name, text))
+  if (folder) {
+    const button = opener('folder', text, place(list, path), () => toggle(list, path))
+    if (live) button.append(el('span', 'note', ' · live'))
+    td.append(button)
+  } else if (gateway) td.append(openLink(path, name, text))
   else td.append(icon('file'), text)
   return td
 }
@@ -360,6 +392,7 @@ function sourceCell (file) {
   const id = file.Origin || file.From || self
   const td = el('td', 'source')
   if (!id) return td
+  if (followedIn(file)) return el('td', 'source note', 'another node') // its name does not tell which
   const button = el('button', 'named', file.Origin ? `${called(id)} via ${called(file.From)}` : called(id))
   button.type = 'button'
   button.dataset.key = 'source'
@@ -385,7 +418,7 @@ function row (file) {
   remove.onclick = () => removeFile(file, view)
   actions.append(remove)
 
-  tr.append(nameCell(OWN, path, view.name, displayName(file.Cid, view.name), folder, 0), sourceCell(file), count, actions)
+  tr.append(nameCell(OWN, path, view.name, displayName(file.Cid, view.name), folder, 0, collectionAt(path)), sourceCell(file), count, actions)
   return [tr, ...inside(OWN, path, 1)]
 }
 
@@ -398,7 +431,9 @@ function inside (list, path, depth, yours) {
     return [noteRow(listing ? 'could not open this folder' : 'opening...', depth)]
   }
 
-  const rows = []
+  const live = collectionAt(path)
+  const editable = list === OWN && live && !live.From
+  const rows = editable ? [editRow(live, path, depth)] : []
   for (const entry of listing.slice(0, upTo(place(list, path)))) {
     const child = `${path}/${entry.Name}`
     const folder = entry.Type === 1
@@ -407,10 +442,36 @@ function inside (list, path, depth, yours) {
     tr.dataset.key = place(list, child)
     const note = el('td', 'note', folder ? '' : size(entry.Size))
     const name = nameCell(list, child, entry.Name, displayName(entry.Hash, entry.Name), folder, depth)
-    tr.append(name, note, links(child, entry.Hash, entry.Name))
+    const actions = links(child, entry.Hash, entry.Name)
+    if (editable) {
+      const remove = action('remove', 'Remove from the collection')
+      remove.classList.add('quiet')
+      remove.onclick = () => dropItem(live, child, entry.Name)
+      actions.append(remove)
+    }
+    tr.append(name, note, actions)
     rows.push(tr, ...inside(list, child, depth + 1, mine))
   }
   return [...rows, ...rest(place(list, path), listing.length, depth)]
+}
+
+// The row on top of a folder in a live collection: what can be added to it.
+function editRow (live, path, depth) {
+  const top = depth === 1
+  const tr = noteRow(top && !live.Published ? 'publishing...' : '', depth)
+  tr.dataset.key = `edit ${path}`
+  const put = (items) => putItems(live, path, items)
+  const offers = [
+    textButton('files', 'Add files', () => pick($('picker'), put)),
+    textButton('folder', 'Add folder', () => pick($('folder-picker'), put))
+  ]
+  if (top && live.Archived) {
+    offers.push('archived', copier('link', 'Copy link to this version', () => shareLink(shareGateway, path)))
+  } else if (top) {
+    offers.push(textButton('archive', 'Archive this version', () => change(() => api('eduba/live/archive', { arg: live.Name }))))
+  }
+  tr.firstChild.append(...offers)
+  return tr
 }
 
 // The name a node gives itself, which may be none.
@@ -536,24 +597,25 @@ function offered (id, file) {
   if (own) note = yours ? 'added by you' : 'in your files'
   else if (blocked.has(file.Cid)) note = 'removed by you'
   else if (yours) note = 'in one of your folders'
-  else if (file.From) note = `from ${nodeName(file.From)}`
+  else if (file.From && !file.Live) note = `from ${nodeName(file.From)}`
   if (folders.get(file.Cid) && file.Count) note = [plural(file.Count, 'file', 'files'), note].filter(Boolean).join(' · ')
-  return entryRow(id, file.Cid, { name: title(file), note, depth: 1, yours, take: own ? undefined : () => takeOn(id, file) })
+  return entryRow(id, file.Cid, { name: title(file), note, depth: 1, ipns: file.Live, yours, take: own ? undefined : () => takeOn(id, file) })
 }
 
-// A file or folder in a list of other nodes or of results. take adds it here.
-function entryRow (list, cid, { name, text = displayName(cid, name), note, depth, yours, take }) {
+// A file or folder in a list of other nodes or of results. ipns is the name of a
+// live collection, and take adds the entry here.
+function entryRow (list, cid, { name, text = displayName(cid, name), note, depth, ipns, yours, take }) {
   const path = `/ipfs/${cid}`
   const folder = folders.get(cid)
   const tr = el('tr', yours ? 'inside offered yours' : 'inside offered')
   tr.dataset.key = place(list, path)
-  const actions = links(path, cid, name)
+  const actions = links(path, cid, name, ipns)
   if (take) {
     const add = action('replicate', blocked.has(cid) ? 'Take on again' : 'Add to your files')
     add.onclick = take
     actions.append(add)
   }
-  tr.append(nameCell(list, path, name, text, folder, depth), el('td', 'note', note), actions)
+  tr.append(nameCell(list, path, name, text, folder, depth, ipns), el('td', 'note', note), actions)
   return [tr, ...inside(list, path, depth + 1, yours)]
 }
 
@@ -566,8 +628,10 @@ function result (entry) {
   if (!yours && others.length > 1) where += ` and ${others.length - 1} more`
   const name = title(entry)
   const note = [entry.Title && name, where, entry.License].filter(Boolean).join(' · ')
-  const take = yours ? undefined : () => takeOn(others[0], entry)
-  const [tr, ...rows] = entryRow(RESULTS, entry.Cid, { name, text: entry.Title || name, note, depth: 0, yours, take })
+  // anyone can call the folder of another node live, so only the node that is named counts
+  const Live = nodes.get(others[0])?.Files.find((file) => file.Cid === entry.Cid)?.Live
+  const take = yours ? undefined : () => takeOn(others[0], { ...entry, Live })
+  const [tr, ...rows] = entryRow(RESULTS, entry.Cid, { name, text: entry.Title || name, note, depth: 0, ipns: Live, yours, take })
   tr.title = entry.Keywords.join(', ')
   tr.cells[1].title = yours || !entry.Folder ? note : `${note} · in ${entry.Folder}`
   return [tr, ...rows]
@@ -617,7 +681,8 @@ function graph () {
   const states = new Map([...listed].slice(0, MOST).map((id) => [id, nodes.get(id)?.Files ?? []]))
   const links = [...states].flatMap(([id, entries]) => bonds(id, entries))
   // this node knows whom it collaborates with, the rest it added file by file
-  for (const id of new Set([...collaborators, ...files.map((file) => file.From).filter(Boolean)])) {
+  const sources = files.filter((file) => file.From && !followedIn(file)).map((file) => file.From)
+  for (const id of new Set([...collaborators, ...sources])) {
     const bond = trusted.has(id) ? 'trust' : ''
     links.push({ from: self, to: id, bond: collaborators.has(id) ? bond : 'weak' })
   }
@@ -817,7 +882,7 @@ async function addItems (items) {
   }
   while (uploaded.length > 0) {
     const dismiss = uploaded.length > 1 ? `Skip all ${uploaded.length}` : 'Skip'
-    if (!await editMetadata(...uploaded.shift(), dismiss)) return
+    if (!await editMetadata(...uploaded.shift(), { dismiss })) return
   }
 }
 
@@ -843,14 +908,51 @@ async function readEntry (entry) {
 }
 
 function addLink ({ path, name }) {
-  return withJob(name || 'Shared', () => api('pin/ondemand/add', name ? { arg: path, name } : { arg: path }))
+  return withJob(name, () => api(isCollection(path) ? 'eduba/live/follow' : 'pin/ondemand/add', { arg: path, name }))
+}
+
+// Copies items into a folder of a live collection, where they replace what has
+// the same name.
+async function putItems (live, path, items) {
+  const replaced = items.filter(({ name }) => listings.get(path)?.some((entry) => entry.Name === name))
+  if (replaced.length > 0) {
+    const what = replaced.length === 1 ? `"${replaced[0].name}"` : `${replaced.length} of these files`
+    if (!await ask(`Replace ${what}?`, [['', 'Cancel'], ['ok', 'Replace', true]])) return
+  }
+  await withJob(items.length === 1 ? items[0].name : `${items.length} files`, async (onProgress) => {
+    // The upload is pinned by a folder around it that is one of a kind, so that this
+    // never touches the pin of a folder which is here already.
+    const folder = `upload-${Date.now()}`
+    const parts = items.flatMap((item) => item.parts).map(({ path, file }) => ({ path: `${folder}/${path}`, file }))
+    const added = await upload(parts, onProgress, { 'wrap-with-directory': true, 'pin-name': 'eduba:upload' })
+    const hash = (name) => added.find((entry) => entry.Name === name).Hash
+    try {
+      await api('eduba/live/put', [['arg', live.Name], ['arg', hash(folder)], ['to', inFolder(path).join('/')]])
+    } finally {
+      await api('pin/rm', { arg: hash('') })
+    }
+  })
+}
+
+async function dropItem (live, path, name) {
+  if (!await ask(`Remove "${name}" from this collection?`, [['', 'Keep'], ['ok', 'Remove', true]])) return
+  await change(() => api('eduba/live/drop', [['arg', live.Name], ['arg', inFolder(path).join('/')]]))
+}
+
+// Makes a folder a live collection, or the collection live an archive again. Of a
+// folder that was just added no archive stays, since nobody has its link yet.
+async function setLive (cid, name, live, added) {
+  if (!live) return change(() => api('eduba/live/add', { arg: cid, replace: added }))
+  const question = `Make "${displayName(cid, name)}" an archive? Nobody can change it any more, and the link to the live collection stops working. This cannot be undone.`
+  if (!await ask(question, [['', 'Keep it live'], ['ok', 'Make it an archive', true]])) return
+  await change(() => api('eduba/live/rm', { arg: live.Name }))
 }
 
 // Shows a job by its name while request adds something to the files.
 async function withJob (name, request) {
   const j = job(name)
   try {
-    await request()
+    await request(j.progress)
     j.done()
   } catch (error) {
     j.fail(error)
@@ -872,19 +974,26 @@ async function change (request) {
 
 async function removeFile (file, view) {
   // a collaborator's file would come back with its next list, so it is blocked
-  const source = collaborators.has(file.From) ? file.From : ''
+  const lists = (id) => nodes.get(id)?.Files?.some((listed) => listed.Cid === file.Cid && !listed.From)
+  const source = [...collaborators].find((id) => id === file.From || lists(id))
   const name = displayName(file.Cid, view.name)
   let question = view.here
     ? `Remove "${name}"? This device deletes its copy.`
     : `Remove "${name}" from your files?`
+  const live = collections.get(file.Cid)
+  if (live?.From) question += ' It no longer follows this live collection.'
+  else if (live) question += ' Nobody can change the collection any more, and its link stops working.'
   if (metadata.has(file.Cid)) question += ' Its metadata goes too.'
   if (source) question += ` ${nodeName(source)} lists it, and this device will not take it on again.`
   if (!await ask(question, [['', 'Keep'], ['ok', 'Remove', true]])) return
 
   await change(async () => {
-    await api(source ? 'eduba/block/add' : 'pin/ondemand/rm', { arg: file.Cid })
-    if (source) blocked.add(file.Cid)
-    if (metadata.has(file.Cid)) await changeMetadata('rm', { arg: file.Cid })
+    let cid = file.Cid
+    // it may have got another version in the meantime
+    if (live) [{ Cid: cid }] = await api(live.From ? 'eduba/live/unfollow' : 'eduba/live/rm', { arg: live.Name })
+    await api(source ? 'eduba/block/add' : 'pin/ondemand/rm', { arg: cid })
+    if (source) blocked.add(cid)
+    if (metadata.has(cid)) await changeMetadata('rm', { arg: cid })
   })
 }
 
@@ -919,45 +1028,65 @@ function remarks (cid) {
 
 // Shows what is said about a file or folder, and changes what this node says.
 // Resolves with the choice of the user, which is empty for the button to dismiss.
-async function editMetadata (path, cid, name, dismiss = 'Cancel') {
+// Of one that was just added, dismiss is the label of that button. ipns is the
+// name of a live collection in a list of other nodes.
+async function editMetadata (path, cid, name, { dismiss, ipns } = {}) {
   if (!metadata.has(cid) && outdated(OWN)) await readIndex(OWN)
   await dialogsClosed()
   const own = metadata.get(cid)
   fillMetadata(own ?? mirrored.get(cid) ?? saidBy(OWN, cid))
   $('metadata-name').textContent = name
-  $('metadata-cid').replaceChildren(el('span', '', cid), ...copiers(path, cid))
-  $('metadata-dismiss').textContent = dismiss
+  const [print, link] = copiers(path, cid, ipns)
+  $('metadata-cid').replaceChildren(el('span', '', print.value), print, link)
+  $('metadata-dismiss').textContent = dismiss ?? 'Cancel'
   $('metadata-remove').hidden = !own
+  const live = collections.get(cid)
+  const box = $('metadata-live').firstChild
+  $('metadata-live').hidden = !folders.get(cid) || !addedHere(kept.get(cid)) || Boolean(live?.From)
+  const added = dismiss !== undefined
+  box.checked = Boolean(live)
+  box.onchange = () => { $('metadata-stays').hidden = added || Boolean(live) || !box.checked }
+  box.onchange()
 
   editing = cid
   draw()
   readIndexes()
   const choice = await openDialog($('metadata'))
   editing = ''
+  // an upload may have given the collection another version in the meantime
+  if (live) cid = [...collections.values()].find(({ Name }) => Name === live.Name)?.Cid ?? cid
   if (choice === 'remove') await change(() => changeMetadata('rm', { arg: cid }))
   const changed = changedMetadata()
   if (choice === 'save' && changed.length > 0) {
     await change(() => changeMetadata('set', [['arg', cid], ...changed]))
   }
+  if (choice === 'save' && box.checked !== Boolean(live)) await setLive(cid, name, live, added)
   return choice
 }
 
 // The dialog can take a moment to open, and further clicks do nothing until it is closed.
 let opening = false
-async function openMetadata (path, cid, name) {
+async function openMetadata (path, cid, name, ipns) {
   if (opening) return
   opening = true
-  await editMetadata(path, cid, name)
+  await editMetadata(path, cid, name, { ipns })
   opening = false
 }
 
 async function takeOn (id, file) {
+  let choice = 'version'
+  if (file.Live) {
+    const question = `"${title(file)}" is a live collection. Should this device also fetch what its owner adds later?`
+    choice = await ask(question, [['', 'Cancel'], ['version', 'Only this version'], ['follow', 'Follow it']])
+    if (!choice) return
+  }
   if (blocked.has(file.Cid)) {
     await change(async () => {
       await api('eduba/block/rm', { arg: file.Cid })
       blocked.delete(file.Cid)
     })
   }
+  if (choice === 'follow') return addLink({ path: `/ipns/${file.Live}`, name: title(file) })
   await withJob(title(file), () => api('eduba/take', [['arg', id], ['arg', file.Cid], ['name', file.Name || '']]))
   await readMetadata()
 }
@@ -1174,20 +1303,42 @@ async function countMore () {
   counting = false
 }
 
+// Takes over the live collections. The next version of one has the same folders
+// open as the one before.
+function showCollections (lives) {
+  const before = new Map([...collections.values()].map((live) => [live.Name, live.Cid]))
+  collections = new Map(lives.map((live) => [live.Cid, live]))
+  const changed = lives.filter(({ Name, Cid }) => before.has(Name) && before.get(Name) !== Cid)
+  for (const { Name, Cid } of changed) {
+    folders.set(Cid, true)
+    const root = place(OWN, `/ipfs/${before.get(Name)}`)
+    for (const key of [...opened].filter((key) => key.startsWith(root))) {
+      opened.delete(key)
+      const path = `/ipfs/${Cid}${key.slice(root.length)}`
+      if (shown.has(key)) shown.set(place(OWN, path), shown.get(key))
+      toggle(OWN, path)
+    }
+  }
+  if (changed.length > 0) readMetadata().catch(() => {})
+}
+
 // Runs every few seconds, and draws the list only if it changed.
 let listed = ''
 async function refresh () {
-  let answer
+  let answer, lives
   try {
-    answer = await api('pin/ondemand/ls')
+    [answer, lives] = await Promise.all([
+      api('pin/ondemand/ls'), api('eduba/live/ls').catch(() => [...collections.values()])
+    ])
   } catch {
     return // nodeStatus reports a node that is down
   }
-  const text = JSON.stringify(answer)
+  const text = JSON.stringify([answer, lives])
   if (text !== listed) {
     listed = text
     files = answer.sort((a, b) => b.CreatedAt.localeCompare(a.CreatedAt))
     kept = new Map(files.map((file) => [file.Cid, file]))
+    showCollections(lives)
     draw()
   }
   findFolders()
@@ -1320,6 +1471,13 @@ function every (ms, fn) {
   setInterval(() => { if (!document.hidden) fn() }, ms)
 }
 
+// Has the user choose files or a folder, and hands them to then.
+let receive = addItems
+function pick (picker, then) {
+  receive = then
+  picker.click()
+}
+
 const adding = $('add-dialog')
 $('choose').prepend(icon('file'))
 $('choose-folder').prepend(icon('folder'))
@@ -1331,22 +1489,22 @@ adding.onclick = (e) => { if (e.target === adding) adding.close() }
 
 $('choose').onclick = () => {
   adding.close()
-  $('picker').click()
+  pick($('picker'), addItems)
 }
 $('picker').onchange = (e) => {
-  addItems([...e.target.files].map((file) => ({ name: file.name, parts: [{ path: file.name, file }] })))
+  receive([...e.target.files].map((file) => ({ name: file.name, parts: [{ path: file.name, file }] })))
   e.target.value = ''
 }
 
 $('choose-folder').onclick = () => {
   adding.close()
-  $('folder-picker').click()
+  pick($('folder-picker'), addItems)
 }
 $('folder-picker').onchange = (e) => {
   const parts = [...e.target.files]
     .map((file) => ({ path: file.webkitRelativePath, file }))
     .filter((part) => !part.path.split('/').slice(1).some(hidden))
-  if (parts.length > 0) addItems([{ name: parts[0].path.split('/')[0], parts }])
+  if (parts.length > 0) receive([{ name: parts[0].path.split('/')[0], parts }])
   e.target.value = ''
 }
 
@@ -1355,13 +1513,14 @@ $('add-link').onsubmit = async (e) => {
   e.preventDefault()
   const link = parseLink($('link').value)
   if (!link) {
-    $('link').setCustomValidity('This is not a link to a shared file or folder.')
+    $('link').setCustomValidity('This is not a link or fingerprint.')
     $('link').reportValidity()
     return
   }
   adding.close()
   $('link').value = ''
   // a link says where a file is, not what it is called
+  $('file-follows').hidden = !isCollection(link.path)
   const name = await askName($('file-naming'), link.name)
   if (name) addLink({ ...link, name })
 }

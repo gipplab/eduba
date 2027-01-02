@@ -1347,7 +1347,7 @@ Type: `string`
 
 ### `Eduba.DropDelay`
 
-How long this node keeps a file after the node it took the file from, as its [collaborator](eduba.md#collaborating), stopped listing it.
+How long this node keeps a file after the node it took the file from, as its [collaborator](eduba.md#collaborating), stopped listing it. The same goes for a version of a [live collection](eduba.md#follow-a-collection-of-another-node) that a newer one replaced.
 
 A list gets shorter when its node removes a file. It also does by mistake, and when a node leaves: one that sets [`Eduba.Visible`](#edubavisible) to `false` publishes an empty list. With a delay none of that takes a file with it at once:
 

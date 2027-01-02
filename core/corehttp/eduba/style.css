@@ -129,6 +129,7 @@ td:last-child { padding-right: 0; }
 /* in the colour of this device, and filled, to be told apart without the colour too */
 .yours .name svg { fill: var(--here); stroke: var(--here); }
 .note { color: var(--dim); }
+.name .note { font-weight: 400; }
 .source { min-width: 0; }
 
 /* A node goes by its name, and a click on the name copies its peer ID. The
@@ -281,6 +282,8 @@ body.dropping #drop { border-color: var(--gold); color: var(--ink); }
 .naming .risky { margin-right: auto; }
 #ai-status.failed { color: var(--lost); }
 #metadata { overflow-wrap: anywhere; }
+#metadata-live { font-size: 13px; cursor: pointer; }
+#metadata-live input { margin: 0 8px 0 0; accent-color: var(--link); vertical-align: -2px; }
 #metadata-name, #metadata-others b { color: var(--ink); font-weight: 600; }
 #metadata-cid { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; color: var(--dim); font: 12px var(--mono); }
 #metadata-cid span { overflow: hidden; text-overflow: ellipsis; }
@@ -315,7 +318,7 @@ body.dropping #drop { border-color: var(--gold); color: var(--ink); }
   /* the note on a file of another node goes below the name, which needs the room */
   tr.offered { grid-template-columns: 1fr auto; gap: 0 12px; }
   .offered .name { padding-bottom: 0; }
-  .offered .note { grid-area: 2 / 1; padding-top: 0; padding-left: 46px; }
+  .offered > .note { grid-area: 2 / 1; padding-top: 0; padding-left: 46px; }
   .offered .actions { grid-area: 1 / 2 / span 2; }
   #results .offered .note { padding-left: 23px; white-space: normal; overflow-wrap: anywhere; }
 

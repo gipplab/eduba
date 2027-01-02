@@ -42,7 +42,7 @@
 
       <div id="search">
         <input id="filter" type="text" autocomplete="off" spellcheck="false"
-               placeholder="Find a file on any node" aria-label="Find a file on any node by its name, a keyword or its CID">
+               placeholder="Find a file on any node" aria-label="Find a file on any node by its name, a keyword or its fingerprint">
         <button id="ai" class="icon quiet" type="button" title="AI keywords" aria-label="AI keywords" hidden></button>
       </div>
 
@@ -113,7 +113,7 @@
       </div>
       <form id="add-link">
         <input id="link" type="text" autocomplete="off" spellcheck="false"
-               placeholder="Link" aria-label="Link to a shared file or folder">
+               placeholder="Link or fingerprint" aria-label="Link or fingerprint of a shared file, folder or live collection">
         <button type="submit">Add</button>
       </form>
     </div>
@@ -131,6 +131,7 @@
     <form method="dialog">
       <label for="file-name">Name for this file or folder</label>
       <input id="file-name" type="text" maxlength="255" pattern=".*\S.*" autocomplete="off" spellcheck="false" required>
+      <p id="file-follows" class="note">This device also fetches what the owner of this live collection adds later.</p>
       <div class="choices">
         <button value="ok">Add</button>
         <button value="" formnovalidate>Cancel</button>
@@ -176,6 +177,7 @@
         <option value="custom">Custom</option>
       </select>
       <input id="metadata-custom" type="text" maxlength="100" placeholder="Name of the license" aria-label="Name of the license" autocomplete="off">
+      <label id="metadata-live" class="note"><input type="checkbox">Live collection, can be changed later <span id="metadata-stays">· the archive stays</span></label>
       <p id="metadata-public" class="note">Visible to other nodes.</p>
       <ul id="metadata-others"></ul>
       <div class="choices">

@@ -1,6 +1,7 @@
 package eduba
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
@@ -78,6 +79,35 @@ func TestPassedOn(t *testing.T) {
 	assert.False(t, File{}.passedOn(self), "added by the node itself, which every collaboration takes")
 	assert.False(t, File{From: other, Origin: third}.passedOn(self), "passed on once already")
 	assert.False(t, File{From: self}.passedOn(self), "taken from the node that asks")
+	assert.False(t, File{From: other, Live: ipns.NameFromPeer(other)}.passedOn(self), "a live collection that it follows")
+}
+
+func TestMarkLive(t *testing.T) {
+	own, followed, other := ipns.NameFromPeer(test.RandPeerIDFatal(t)), ipns.NameFromPeer(test.RandPeerIDFatal(t)), test.RandPeerIDFatal(t)
+	version := func(content string) cid.Cid { return merkledag.NewRawNode([]byte(content)).Cid() }
+	files := []File{
+		{Cid: version("own")},
+		{Cid: version("followed"), From: followed.Peer()},
+		{Cid: version("replaced"), From: followed.Peer()},
+		{Cid: version("archive"), From: other},
+	}
+	collections := map[cid.Cid]Collection{
+		own.Cid():      {Name: own, Cid: files[0].Cid},
+		followed.Cid(): {Name: followed, Cid: files[1].Cid, Record: []byte("signed")},
+	}
+	marked := []File{files[0], files[1], files[3]}
+	marked[0].Live, marked[1].Live = own, followed
+	assert.Equal(t, marked, markLive(files, collections))
+
+	data, err := json.Marshal(State{Version: stateVersion, Files: marked})
+	require.NoError(t, err)
+	state, err := decode(bytes.NewReader(data))
+	require.NoError(t, err)
+	assert.Equal(t, marked, state.Files)
+
+	// the node had it from the owner, before it followed the name
+	files[1].From = other
+	assert.Equal(t, files[1], markLive(files, collections)[1])
 }
 
 // A state says where a file came from, also one step further back.

@@ -1,6 +1,7 @@
 package ondemandpin
 
 import (
+	"cmp"
 	"context"
 	"testing"
 
@@ -72,6 +73,20 @@ func TestStoreAddPassedOn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, from, rec.From)
 	assert.Equal(t, origin, rec.Origin)
+}
+
+func TestStoreReassign(t *testing.T) {
+	s := newTestStore(t)
+	c, from := testCID(t, "taken"), test.RandPeerIDFatal(t)
+	require.NoError(t, s.AddPassedOn(t.Context(), c, "a name", test.RandPeerIDFatal(t), test.RandPeerIDFatal(t)))
+	for _, title := range []string{"", "a title"} {
+		require.NoError(t, s.Reassign(t.Context(), c, title, from))
+		rec, err := s.Get(t.Context(), c)
+		require.NoError(t, err)
+		assert.Equal(t, cmp.Or(title, "a name"), rec.Name)
+		assert.Equal(t, from, rec.From)
+		assert.Empty(t, rec.Origin)
+	}
 }
 
 // Get on a CID that was never registered returns ErrNotRegistered.

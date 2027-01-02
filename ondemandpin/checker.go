@@ -179,6 +179,12 @@ func (c *Checker) Enqueue(ci cid.Cid) {
 	}
 }
 
+// Announce tells others that this node has content which was pinned for the
+// checker. What the checker pins itself it announces on its own.
+func (c *Checker) Announce(target cid.Cid) error {
+	return c.provider.StartProviding(true, target.Hash())
+}
+
 // Run blocks until ctx is cancelled.
 func (c *Checker) Run(ctx context.Context) {
 	log.Info("on-demand pin checker started")

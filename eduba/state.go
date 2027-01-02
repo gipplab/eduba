@@ -91,14 +91,19 @@ type File struct {
 	From   peer.ID `json:",omitempty"` // empty for a file the node added itself
 	Origin peer.ID `json:",omitempty"` // the node From had the file from, if From passed it on
 	Count  int     `json:",omitempty"` // how many files it is, 0 while the publisher cannot tell
+
+	// Live is the name of the live collection that the file is the current version
+	// of. If the publisher follows that, From stands for the name.
+	Live ipns.Name `json:",omitzero"`
 }
 
 // passedOn reports whether a node that trusts the publisher of the file
 // takes it, although the publisher did not add it: the publisher took it
 // from a node that is not self. Trust reaches one node further and ends
-// there, so a file that was passed on to the publisher is left out.
+// there, so a file that was passed on to the publisher is left out. So is a live
+// collection that the publisher follows, as any node can do that itself.
 func (f File) passedOn(self peer.ID) bool {
-	return f.From != "" && f.From != self && f.Origin == ""
+	return f.From != "" && f.From != self && f.Origin == "" && f.Live == (ipns.Name{})
 }
 
 // NewState lists the records in a fixed order, so that the same registrations
@@ -112,6 +117,32 @@ func NewState(alias string, records []ondemandpin.Record) State {
 		return strings.Compare(a.Cid.KeyString(), b.Cid.KeyString())
 	})
 	return State{Version: stateVersion, Name: trimAlias(alias), Files: listed}
+}
+
+// markLive names the live collections among files. It leaves out the versions of a
+// followed one that were replaced, since this node is about to let go of them.
+func markLive(files []File, collections map[cid.Cid]Collection) []File {
+	names := make(map[cid.Cid]ipns.Name, len(collections))
+	followed := make(map[peer.ID]struct{})
+	for _, live := range collections {
+		names[live.Cid] = live.Name
+		if live.followed() {
+			followed[live.Name.Peer()] = struct{}{}
+		}
+	}
+	marked := make([]File, 0, len(files))
+	for _, file := range files {
+		name, live := names[file.Cid]
+		_, version := followed[file.From]
+		switch {
+		case live && (version || file.From == ""):
+			file.Live = name
+		case version:
+			continue
+		}
+		marked = append(marked, file)
+	}
+	return marked
 }
 
 func trimAlias(alias string) string {

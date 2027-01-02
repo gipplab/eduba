@@ -4,6 +4,8 @@ What is new for those who run an Eduba node, the newest build first. The builds 
 
 ## Next build
 
+- A folder can be a live collection: its owner can add, replace and remove files, and its link always shows the current version. Every other folder is an archive, which never changes. Nothing is live until you tick "Live collection" in the dialog of a folder or use `ipfs eduba live add`, and taking the tick off ends it. See [Live collections](../eduba.md#live-collections).
+- A node can follow a live collection of another one: add it from the list of that node, or paste its fingerprint under "Add files". New versions come by themselves, and the fingerprint keeps working while the owner is offline. Nothing is followed until you do that. Removing the collection, or `ipfs eduba live unfollow`, ends it. See [Follow a collection](../eduba.md#follow-a-collection-of-another-node).
 - The other nodes show as a graph: who collaborates with whom, and who has the same files. A click on a node leads to the list, which "view: list" shows as well. See [the UI](../eduba.md#how-the-ui-maps-to-the-node).
 - A file or folder that is taken from another node goes by its title there and brings its metadata along, also if a collaboration takes it. Your node mirrors the index of the other one for that, so titles, keywords and the search stay when that node is gone. `Eduba.Search` switches this off as well. `ipfs eduba take` does the same as "Add to your files".
 - The number of copies was often too low, so nodes fetched copies that were not needed. Now a provider that is reported twice no longer takes the place of another one, and one that a lookup misses still counts for 12 hours. A node gives up its own copy only for providers that the latest lookup found.

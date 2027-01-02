@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"unicode/utf8"
@@ -109,6 +110,22 @@ func SetMetadata(ctx context.Context, store *ondemandpin.Store, ds datastore.Dat
 // RemoveMetadata takes back what SetMetadata stored about c.
 func RemoveMetadata(ctx context.Context, ds datastore.Datastore, c cid.Cid) error {
 	return ds.Delete(ctx, metadataKey.ChildString(c.String()))
+}
+
+// copyMetadata describes to as the user of this node described from, unless to is
+// described already.
+func copyMetadata(ctx context.Context, ds datastore.Datastore, from, to cid.Cid) error {
+	if described, err := ds.Has(ctx, metadataKey.ChildString(to.String())); err != nil || described {
+		return err
+	}
+	said, err := ds.Get(ctx, metadataKey.ChildString(from.String()))
+	if errors.Is(err, datastore.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return ds.Put(ctx, metadataKey.ChildString(to.String()), said)
 }
 
 // ReadMetadata returns the current metadata of everything the user described, and

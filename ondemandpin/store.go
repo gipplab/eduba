@@ -128,6 +128,23 @@ func (s *Store) AddPassedOn(ctx context.Context, c cid.Cid, name string, from, o
 	return s.put(ctx, key, rec)
 }
 
+// Reassign changes the source of a CID, and its name unless title is empty.
+func (s *Store) Reassign(ctx context.Context, c cid.Cid, title string, from peer.ID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	key := dsKey(c)
+	rec, err := s.get(ctx, key)
+	if errors.Is(err, datastore.ErrNotFound) {
+		return fmt.Errorf("%s: %w", c, ErrNotRegistered)
+	}
+	if err != nil {
+		return err
+	}
+	rec.Name, rec.From, rec.Origin = cmp.Or(title, rec.Name), from, ""
+	return s.put(ctx, key, rec)
+}
+
 func (s *Store) Remove(ctx context.Context, c cid.Cid) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

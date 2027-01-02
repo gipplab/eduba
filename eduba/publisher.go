@@ -122,7 +122,12 @@ func (p *Publisher) state(ctx context.Context, settings config.Eduba, accepted [
 	if err != nil {
 		return State{}, err
 	}
+	collections, err := children[Collection](ctx, p.ds, liveKey)
+	if err != nil {
+		return State{}, err
+	}
 	state := NewState(settings.Alias, records)
+	state.Files = markLive(state.Files, collections)
 	for n, file := range state.Files {
 		state.Files[n].Count = p.counter.files(ctx, file.Cid)
 	}

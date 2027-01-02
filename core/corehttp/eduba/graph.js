@@ -16,10 +16,10 @@ const LETTERS = 16 // of a name that are drawn
 const places = new Map() // id -> where a node was, so that it stays about there
 
 // Whom a node collaborates with, as far as its list tells where its files came
-// from. Files that were passed on come only from a node it trusts, and a single
-// entry is a weak bond.
+// from, which it does not for a live collection. Files that were passed on come
+// only from a node it trusts, and a single entry is a weak bond.
 export function bonds (from, listed) {
-  const taken = Map.groupBy(listed.filter((file) => file.From), (file) => file.From)
+  const taken = Map.groupBy(listed.filter((file) => file.From && !file.Live), (file) => file.From)
   return [...taken].map(([to, entries]) => {
     const bond = entries.length === 1 ? 'weak' : ''
     return { from, to, bond: entries.some((file) => file.Origin) ? 'trust' : bond }

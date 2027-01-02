@@ -74,6 +74,7 @@ func (c *Collaborators) Run(ctx context.Context) {
 		}
 	})
 	go every(ctx, mirrorInterval, c.refreshMirror)
+	go every(ctx, followInterval, c.followCollections)
 	every(ctx, followInterval, c.follow)
 }
 
@@ -249,6 +250,7 @@ type UnlistedFile struct {
 // letGo drops what id no longer lists, once that has lasted for the drop
 // delay and id still does not list it. A list that got shorter by mistake,
 // or that a node emptied on its way out, takes nothing with it at once.
+// The current version of a live collection that this node follows stays.
 func (c *Collaborators) letGo(ctx context.Context, id peer.ID, listed map[cid.Cid]struct{}) error {
 	marks := unlistedKey.ChildString(id.String())
 	since, err := c.unlistedSince(ctx, marks)
@@ -256,6 +258,10 @@ func (c *Collaborators) letGo(ctx context.Context, id peer.ID, listed map[cid.Ci
 		return err
 	}
 	records, err := c.store.List(ctx)
+	if err != nil {
+		return err
+	}
+	followed, err := c.followed(ctx)
 	if err != nil {
 		return err
 	}
@@ -270,6 +276,7 @@ func (c *Collaborators) letGo(ctx context.Context, id peer.ID, listed map[cid.Ci
 		first, marked := since[rec.Cid]
 		delete(since, rec.Cid)
 		_, there := listed[rec.Cid]
+		there = there || slices.ContainsFunc(followed, func(live Collection) bool { return live.Cid == rec.Cid })
 
 		switch {
 		case there && marked: // listed again

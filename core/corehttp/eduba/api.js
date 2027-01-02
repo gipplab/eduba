@@ -49,12 +49,12 @@ export function limit (size, fn) {
   }
 }
 
-// Sends files with their paths, so the node rebuilds the folders.
-// fetch has no upload progress.
-export function upload (parts, onProgress) {
+// Sends files with their paths, so the node rebuilds the folders. options are
+// those of "ipfs add". fetch has no upload progress.
+export function upload (parts, onProgress, options = {}) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', '/api/v0/add?progress=false')
+    xhr.open('POST', `/api/v0/add?${new URLSearchParams({ progress: false, ...options })}`)
     xhr.upload.onprogress = (e) => onProgress(e.loaded / e.total)
     xhr.onerror = () => reject(new Error('could not reach this device'))
     xhr.onload = () => {

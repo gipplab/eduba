@@ -167,6 +167,14 @@ func (c *Collaborators) refreshMirror(ctx context.Context) {
 		log.Warnw("listing collaborators", "error", err)
 		return
 	}
+	collections, err := c.followed(ctx)
+	if err != nil {
+		log.Warnw("listing live collections", "error", err)
+		return
+	}
+	for _, live := range collections {
+		followed = append(followed, live.Name.Peer()) // it stands for no node
+	}
 	for _, id := range from {
 		if slices.Contains(followed, id) {
 			continue
